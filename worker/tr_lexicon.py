@@ -1,0 +1,92 @@
+"""
+Seslendirme öncesi okunuş düzeltmesi: kısaltmalar ve yabancı isimler.
+
+Sıra (tts.py):
+  1) apply_lexicon(text, lex)  — senaryoya özel + genel sözlük (IMDb → ay em di bi, Netflix → netfliks)
+  2) normalize_tr(text)        — sayılar, tarihler, Romen rakamları
+  3) spell_acronyms(text)      — sözlükte olmayan BÜYÜK HARF kısaltmalar (TBMM → te be me me)
+
+Altyazı/ekrandaki metin değişmez; yalnızca seslendirilen metin dönüştürülür.
+"""
+import re
+
+# Genel sözlük: Türkçe okunuşla yazılmış. Senaryoya özel harita (LLM) ve panel ayarı bunun üstüne yazar.
+BASE_LEXICON = {
+    # platformlar / markalar
+    "IMDb": "ay em di bi", "IMDB": "ay em di bi",
+    "Netflix": "netfliks", "YouTube": "yutub", "Youtube": "yutub",
+    "Disney+": "dizni plas", "Disney": "dizni", "HBO Max": "eyç bi o maks", "HBO": "eyç bi o",
+    "Prime Video": "praym video", "Amazon Prime": "amazon praym", "Apple TV+": "epıl ti vi plas", "Apple": "epıl",
+    "iPhone": "ayfon", "Google": "gugıl", "Microsoft": "maykrosoft", "ChatGPT": "çet ci pi ti", "OpenAI": "open ey ay",
+    "Instagram": "instagram", "TikTok": "tiktok", "WhatsApp": "vatsap", "Spotify": "spotifay",
+    "PlayStation": "pleysteyşın", "Xbox": "ekshboks",
+    # spor
+    "Champions League": "Çempiıns Lig", "Premier League": "Premiır Lig", "Europa League": "Yuropa Lig",
+    "Conference League": "Konfırans Lig", "LaLiga": "La Liga", "Manchester United": "Mançestır Yunayted",
+    "Manchester City": "Mançestır Siti", "Liverpool": "Livırpul", "Chelsea": "Çelsi", "Tottenham": "Totınım",
+    "Newcastle": "Nyukasıl", "Juventus": "Yuventus", "Bayern": "Bayern", "PSG": "pe se ge",
+    "VAR": "var", "UEFA": "uefa", "FIFA": "fifa", "NBA": "en bi ey", "NFL": "en ef el", "UFC": "yu ef si",
+    "F1": "formula bir", "G20": "ge yirmi", "G7": "ge yedi",
+    # kurumlar (İngilizce okunanlar)
+    "FBI": "ef bi ay", "CIA": "si ay ey", "BBC": "bi bi si", "CNN": "si en en", "NASA": "nasa", "NATO": "nato",
+    "AI": "yapay zekâ", "CEO": "si i o", "GPS": "ci pi es", "USB": "yu es bi", "DNA": "de en a", "PC": "pi si",
+    "TV": "televizyon", "TL": "lira", "VS": "karşı", "vs.": "karşı",
+    # kelime gibi okunan Türkçe kısaltmalar
+    "MİT": "mit", "YÖK": "yök", "TÜİK": "tüik", "TOKİ": "toki", "ODTÜ": "odtü", "TÜBİTAK": "tübitak",
+    "ASELSAN": "aselsan", "HAVELSAN": "havelsan", "ROKETSAN": "roketsan", "BOTAŞ": "botaş", "TEKNOFEST": "teknofest",
+    "TÜSİAD": "tüsiad", "MÜSİAD": "müsiad", "SİHA": "siha", "İHA": "iha", "TUSAŞ": "tusaş",
+}
+
+# Türkçe harf adları (TBMM → te be me me)
+LETTER = {
+    "A": "a", "B": "be", "C": "ce", "Ç": "çe", "D": "de", "E": "e", "F": "fe", "G": "ge", "Ğ": "yumuşak ge",
+    "H": "he", "I": "ı", "İ": "i", "J": "je", "K": "ke", "L": "le", "M": "me", "N": "ne", "O": "o", "Ö": "ö",
+    "P": "pe", "Q": "kü", "R": "re", "S": "se", "Ş": "şe", "T": "te", "U": "u", "Ü": "ü", "V": "ve",
+    "W": "dabılyu", "X": "iks", "Y": "ye", "Z": "ze",
+}
+VOWELS = set("AEIİOÖUÜ")
+UPPER = "A-ZÇĞİÖŞÜ"
+# Kesme işaretli Türkçe ek: TBMM'de, IMDb'nin, Netflix'te
+SUFFIX = r"(?:['’]([a-zçğıöşü]+))?"
+
+
+def _join(spoken: str, suffix: str | None) -> str:
+    return spoken + (suffix or "")
+
+
+def apply_lexicon(text: str, lex: dict | None = None) -> str:
+    """Uzun ifadeden kısaya; büyük/küçük harf duyarlı, kelime sınırında. Kesme işaretli ek okunuşa yapışır."""
+    merged = {**BASE_LEXICON, **(lex or {})}
+    for src in sorted(merged, key=len, reverse=True):
+        dst = str(merged[src]).strip()
+        if not src or not dst:
+            continue
+        pat = rf"(?<![\w]){re.escape(src)}(?![\w+]){SUFFIX}"
+        text = re.sub(pat, lambda m, d=dst: _join(d, m.group(1)), text)
+    return text
+
+
+def _is_word_like(w: str) -> bool:
+    """NATO, UEFA, ASELSAN gibi kelime olarak okunanlar: en az 4 harf, yeterince ünlü, iki ünsüzle bitmiyor."""
+    if len(w) < 4:
+        return False
+    v = sum(ch in VOWELS for ch in w)
+    if v / len(w) < 0.34:
+        return False
+    return not (w[-1] not in VOWELS and w[-2] not in VOWELS)
+
+
+def spell_acronyms(text: str) -> str:
+    """Sözlükte olmayan 2-6 harflik BÜYÜK HARF kısaltmaları harf harf okur (Romen rakamları normalize_tr'de çözülmüş olur)."""
+    def rep(m):
+        w, suffix = m.group(1), m.group(2)
+        if _is_word_like(w):
+            return _join(w.replace("I", "ı").replace("İ", "i").lower(), suffix)
+        return _join(" ".join(LETTER.get(ch, ch) for ch in w), suffix)
+    return re.sub(rf"(?<![\w])([{UPPER}]{{2,6}})(?![\w]){SUFFIX}", rep, text)
+
+
+if __name__ == "__main__":
+    for s in ["TBMM'de bütçe görüşüldü.", "IMDb'nin listesinde Netflix'in dizisi var.", "AİHM ve ABD açıklama yaptı.",
+              "NATO ve UEFA toplantısı", "G20 zirvesi", "THY'nin uçağı", "VAR incelemesi", "ASELSAN'ın yeni sistemi"]:
+        print(spell_acronyms(apply_lexicon(s)))

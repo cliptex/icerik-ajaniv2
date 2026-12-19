@@ -1,0 +1,33 @@
+name: autopilot
+
+# Otomatik pilotu 30 dk'da bir ilerletir: araştır → editör → doğrula → senaryo → shorts → SEO → risk → hazır
+# Gerekli secret: CRON_SECRET (Vercel'deki ile aynı)
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: autopilot
+  cancel-in-progress: false
+
+jobs:
+  advance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_URL: ${{ vars.APP_URL || 'https://icerik-ajaniv2.vercel.app' }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - name: Hattı ilerlet
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "::warning::CRON_SECRET secret'ı eksik — atlandı"; exit 0; fi
+          end=$(( $(date +%s) + 25*60 ))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            res=$(curl -s --max-time 320 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron/advance" || echo '{"ok":false,"error":"istek hatası"}')
+            echo "$res" | jq -r '.log[]? | "\(if .error then "⚠" else "✓" end) [\(.channel // "-")] \(.action) \(.detail // "") \(.error // "")"' 2>/dev/null || echo "$res"
+            idle=$(echo "$res" | jq -r '.idle // false' 2>/dev/null)
+            ok=$(echo "$res" | jq -r '.ok // false' 2>/dev/null)
+            if [ "$ok" != "true" ]; then echo "::warning::$(echo "$res" | head -c 300)"; break; fi
+            if [ "$idle" = "true" ]; then echo "İş kalmadı."; break; fi
+          done
