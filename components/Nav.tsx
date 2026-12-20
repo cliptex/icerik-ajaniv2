@@ -4,12 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "./api";
-import { IconHome, IconList, IconLogo, IconSettings, IconShorts } from "./Icons";
+import { IconHome, IconLogo, IconSettings, IconShorts } from "./Icons";
 
 const ITEMS = [
   { href: "/", label: "Ana sayfa", Icon: IconHome },
-  { href: "/konular", label: "Videolar", Icon: IconList },
-  { href: "/shorts", label: "Shorts", Icon: IconShorts },
+  { href: "/uretim", label: "Üretim", Icon: IconShorts },
   { href: "/settings", label: "Ayarlar", Icon: IconSettings },
 ];
 

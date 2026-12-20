@@ -37,8 +37,18 @@ export default function Settings() {
     if (v.profile?.test_path) setTestUrl(await mediaUrl(v.profile.test_path).catch(() => ""));
   }, []);
   const [limit, setLimit] = useState<{ max: number; used: number } | null>(null);
-  const loadChannels = useCallback(() => api<{ channels: Channel[]; limit: { max: number; used: number } }>("/api/channels")
-    .then((r) => { setChannels(r.channels); setLimit(r.limit); }), []);
+  const [yt, setYt] = useState<YtLink[]>([]);
+  const loadChannels = useCallback(() => api<{ channels: Channel[]; limit: { max: number; used: number }; youtube: YtLink[] }>("/api/channels")
+    .then((r) => { setChannels(r.channels); setLimit(r.limit); setYt(r.youtube ?? []); }), []);
+
+  // Google'dan dönüşte sonucu göster
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (!q.get("yt")) return;
+    if (q.get("yt") === "ok") toast(`YouTube bağlandı: ${q.get("k") ?? ""}`);
+    else toast(`YouTube bağlanamadı: ${q.get("m") ?? ""}`, true);
+    window.history.replaceState(null, "", "/settings");
+  }, [toast]);
 
   useEffect(() => {
     loadChannels().catch((e) => toast(e.message, true));
@@ -142,11 +152,79 @@ export default function Settings() {
       <section className="section">
         <div className="section-head"><h2>Kanallar</h2>{limit && <span className="xs muted">{limit.used}/{limit.max} kanal hakkı</span>}</div>
         <div className="grid2">
-          {channels.map((c) => <ChannelCard key={c.id} c={c} save={save} onDeleted={loadChannels} />)}
+          {channels.map((c) => (c.settings as Record<string, unknown>)?.format
+            ? <FormatChannelCard key={c.id} c={c} save={save} yt={yt.find((y) => y.channel_id === c.id)} onChanged={loadChannels} />
+            : <ChannelCard key={c.id} c={c} save={save} onDeleted={loadChannels} />)}
           {limit && <AddChannel limit={limit} onDone={loadChannels} />}
         </div>
       </section>
     </>
+  );
+}
+
+interface YtLink { channel_id: string; youtube_title: string | null; youtube_channel_id: string | null }
+
+const FORMAT_TR: Record<string, string> = { ambient: "Sessiz ambiyans (uzun video + short)", text_shorts: "Yazılı shorts" };
+
+/** v3 sessiz kanallar: YouTube bağlantısı, günlük adet, yayın şekli, talimat */
+function FormatChannelCard({ c, save, yt, onChanged }: { c: Channel; save: (c: Channel, patch: Record<string, unknown>) => Promise<void>; yt?: YtLink; onChanged: () => Promise<void> }) {
+  const toast = useToast();
+  const s = (c.settings ?? {}) as Record<string, unknown>;
+  const ambient = s.format === "ambient";
+  const unlink = async () => {
+    if (!confirm(`${c.name} kanalının YouTube bağlantısı kaldırılsın mı?`)) return;
+    try { await api(`/api/youtube/${c.id}`, { method: "DELETE" }); toast("Bağlantı kaldırıldı"); await onChanged(); }
+    catch (e) { toast((e as Error).message, true); }
+  };
+  return (
+    <section className="card stack" style={{ ["--ch" as string]: chColor(c.slug), margin: 0 }}>
+      <div className="ch-head">
+        <i />
+        <input className="grow ch-name" defaultValue={c.name} aria-label="Kanal adı" style={{ fontWeight: 650, fontSize: 16, background: "transparent", border: 0, padding: 0 }}
+          onBlur={(e) => e.target.value.trim().length >= 2 && e.target.value !== c.name && save(c, { name: e.target.value.trim() })} />
+        <label className="toggle" title="Otomatik pilot">
+          <input type="checkbox" defaultChecked={s.autopilot !== false} aria-label={`${c.name} otomatik pilot`}
+            onChange={(e) => save(c, { settings: { autopilot: e.target.checked } })} />
+          <span />
+        </label>
+      </div>
+      <div className="xs muted" style={{ marginTop: -6 }}>{FORMAT_TR[String(s.format)] ?? String(s.format)} · otomatik pilot {s.autopilot === false ? "kapalı" : "açık"}</div>
+
+      <div className="row wrap">
+        {yt ? <>
+          <span className="pill ok grow">YouTube: {yt.youtube_title}</span>
+          <button className="btn sm ghost" onClick={unlink}>Kaldır</button>
+        </> : <a className="btn sm primary" href={`/api/youtube/connect?channel_id=${c.id}`}>YouTube bağla</a>}
+      </div>
+      {ambient && !yt && <div className="xs muted">Uzun videolar saatlerce sürer ve GB'larca tutar; bağlantı olmadan üretilmez.</div>}
+
+      <div className="row">
+        {ambient && <label className="field grow">Günde uzun video
+          <input type="number" inputMode="numeric" min={0} max={2} defaultValue={Number(s.daily_long ?? 1)}
+            onBlur={(e) => save(c, { settings: { daily_long: Number(e.target.value) } })} />
+        </label>}
+        <label className="field grow">{ambient ? "Videodan short" : "Günde short"}
+          <input type="number" inputMode="numeric" min={0} max={ambient ? 3 : 12} defaultValue={Number(ambient ? (s.shorts_per_long ?? 2) : (s.daily_shorts ?? 6))}
+            onBlur={(e) => save(c, { settings: ambient ? { shorts_per_long: Number(e.target.value) } : { daily_shorts: Number(e.target.value) } })} />
+        </label>
+      </div>
+      <label className="field">YouTube'a gidiş (otomatik yükleme açıldığında)
+        <select defaultValue={String(s.publish_mode ?? "private")} onChange={(e) => save(c, { settings: { publish_mode: e.target.value } })}>
+          <option value="private">Özel yükle, ben kontrol edip açarım</option>
+          <option value="schedule">Önerilen saatte kendiliğinden yayınlansın</option>
+          <option value="public">Hemen herkese açık</option>
+        </select>
+      </label>
+      <label className="field">Kanal talimatı
+        <textarea rows={4} defaultValue={String(s.guidance ?? "")} placeholder="Planlayıcı ajan buna göre üretir"
+          onBlur={(e) => e.target.value !== String(s.guidance ?? "") && save(c, { settings: { guidance: e.target.value } })} />
+      </label>
+      {!ambient && <details className="fold" style={{ background: "var(--bg-2)" }}>
+        <summary className="small">Seriler<IconChevronDown className="chev" /></summary>
+        <div className="inner stack"><SeriesEditor c={c} save={save} /></div>
+      </details>}
+      <TrendFold c={c} />
+    </section>
   );
 }
 

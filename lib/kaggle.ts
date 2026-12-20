@@ -89,6 +89,10 @@ export function kernelSource(): string {
     PEXELS_API_KEY: process.env.PEXELS_API_KEY,
     TMDB_API_KEY: process.env.TMDB_API_KEY,
     YOUTUBE_UPLOAD_ENABLED: process.env.YOUTUBE_UPLOAD_ENABLED,
+    // v3 sessiz kanallar: YouTube'a doğrudan yükleme ve CC0 doğa sesleri
+    GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+    GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+    FREESOUND_API_KEY: process.env.FREESOUND_API_KEY,
   };
   const envLines = Object.entries(env)
     .filter(([, v]) => v)
@@ -155,8 +159,12 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
   const { data: mode } = await db().from("app_settings").select("value").eq("key", "worker_mode").maybeSingle();
   if (mode?.value !== "kaggle") return null;
 
-  const { count } = await db().from("render_jobs").select("id", { count: "exact", head: true })
-    .eq("status", "queued").lt("attempts", 3);
+  const [{ count: jobs }, { count: prods }] = await Promise.all([
+    db().from("render_jobs").select("id", { count: "exact", head: true }).eq("status", "queued").lt("attempts", 3),
+    // v3: sessiz kanalların üretimleri de işçi ister
+    db().from("productions").select("id", { count: "exact", head: true }).eq("status", "queued").neq("kind", "ambient_short").lt("attempts", 3),
+  ]);
+  const count = (jobs ?? 0) + (prods ?? 0);
   if (!count) return null;
 
   const { data: wRow } = await db().from("app_settings").select("value").eq("key", "kaggle_workers").maybeSingle();

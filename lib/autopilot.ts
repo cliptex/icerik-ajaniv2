@@ -8,6 +8,7 @@ import {
 import { addDays, istanbulToday } from "./occasions";
 import { latestTrend, trendStale } from "./trends";
 import { youtubeDataConfigured } from "./youtube-data";
+import { formatOf, hasYoutube, stepAmbientPlan, stepTextShorts } from "./production";
 import type { Channel, FullScript } from "./types";
 import { enqueueVoice, getVoiceProfile } from "./voice";
 import { kickWorker } from "./worker";
@@ -88,8 +89,15 @@ async function onTopic(topicId: string, channel: string, action: string, fn: () 
 }
 
 export async function advanceOnce(): Promise<StepResult> {
-  const channels = await activeChannels();
-  if (!channels.length) return { idle: true, action: "Otomatik pilot kapalı" };
+  const all = await activeChannels();
+  // v3 sessiz kanallar (ambiyans / yazılı shorts) kendi hattında; eski hat yalnızca formatı olmayan kanallarda çalışır
+  const v3 = all.filter((c) => formatOf(c));
+  if (v3.length) {
+    const r = await advanceProductions(v3);
+    if (r) return r;
+  }
+  const channels = all.filter((c) => !formatOf(c));
+  if (!channels.length) return { idle: true, action: v3.length ? "Yapılacak iş yok — günlük üretim planlandı" : "Otomatik pilot kapalı" };
   const chIds = channels.map((c) => c.id);
   const chName = (id: string) => channels.find((c) => c.id === id)?.name ?? "";
 
@@ -518,6 +526,63 @@ async function advanceStandaloneShorts(channels: Channel[]): Promise<StepResult 
         return { idle: false, action: "Short serisi yazıldı", detail: `${d}: ${r.shorts.length} short`, channel: c.name };
       } catch (e) {
         return { idle: false, action: "Short serisi", channel: c.name, error: (e as Error).message.slice(0, 500) };
+      }
+    }
+  }
+  return null;
+}
+
+/* ───────────── v3: sessiz kanalların günlük üretimi ───────────── */
+
+async function advanceProductions(channels: Channel[]): Promise<StepResult | null> {
+  const now = new Date();
+  const todayUtc = now.toISOString().slice(0, 10);
+  const tomorrow = new Date(now.getTime() + 864e5).toISOString().slice(0, 10);
+  // ABD akşamına kadar yayınlanabilsin diye bugün için ancak 16:00 UTC'ye kadar plan yapılır
+  const dates = [...(now.getUTCHours() < 16 ? [todayUtc] : []), tomorrow];
+  for (const c of channels) {
+    const fmt = formatOf(c)!;
+    const set = (c.settings ?? {}) as Record<string, unknown>;
+
+    // Trend raporu haftada bir (YouTube Data API anahtarı varsa)
+    if (youtubeDataConfigured()) {
+      const lastTry = set.trend_try ? new Date(String(set.trend_try)).getTime() : 0;
+      const format = fmt === "ambient" ? "long" : "short";
+      if (Date.now() - lastTry > 6 * 3600e3 && trendStale(await latestTrend(c.id, format))) {
+        await setSetting(c, { trend_try: new Date().toISOString() });
+        await announce(`[${c.name}] YouTube trend analizi`);
+        try { await stepTrend(c.id, format); return { idle: false, action: "Trend analizi yapıldı", channel: c.name }; }
+        catch (e) { return { idle: false, action: "Trend analizi", channel: c.name, error: (e as Error).message.slice(0, 500) }; }
+      }
+    }
+
+    if (fmt === "ambient" && !(await hasYoutube(c.id))) continue; // uzun videolar doğrudan YouTube'a gider
+    const kind = fmt === "ambient" ? "ambient" : "text_short";
+    const daily = fmt === "ambient"
+      ? Math.max(0, Math.min(Number(set.daily_long ?? 1), 3))
+      : Math.max(0, Math.min(Number(set.daily_shorts ?? 6), 20));
+    if (!daily) continue;
+    for (const d of dates) {
+      const { count } = await db().from("productions").select("id", { count: "exact", head: true })
+        .eq("channel_id", c.id).eq("kind", kind).eq("for_date", d).neq("status", "rejected");
+      const missing = daily - (count ?? 0);
+      if (missing <= 0) continue;
+      const runs = (set.prod_runs ?? {}) as Record<string, number>;
+      if ((runs[d] ?? 0) >= Math.ceil(daily / 4) + 3) continue;
+      const lastTry = set.prod_try ? new Date(String(set.prod_try)).getTime() : 0;
+      if (Date.now() - lastTry < 10 * 60e3) continue;
+      const kept = Object.fromEntries(Object.entries(runs).filter(([k]) => k >= todayUtc));
+      await setSetting(c, { prod_runs: { ...kept, [d]: (runs[d] ?? 0) + 1 }, prod_try: new Date().toISOString() });
+      await announce(`[${c.name}] ${d} için ${missing} ${fmt === "ambient" ? "uzun video" : "short"} planlanıyor`);
+      try {
+        const r = fmt === "ambient"
+          ? await stepAmbientPlan(c.id, d, Math.min(missing, 2))
+          : await stepTextShorts(c.id, d, Math.min(missing, 4));
+        await kickWorker();
+        return { idle: false, action: fmt === "ambient" ? "Ambiyans videosu planlandı" : "Yazılı shortlar yazıldı",
+          detail: `${d}: ${r.created.length}`, channel: c.name };
+      } catch (e) {
+        return { idle: false, action: "Üretim planı", channel: c.name, error: (e as Error).message.slice(0, 500) };
       }
     }
   }

@@ -28,6 +28,8 @@ export async function GET() {
       kaggle: env("KAGGLE_USERNAME") && (env("KAGGLE_API_TOKEN") || env("KAGGLE_KEY")),
       pixabay: env("PIXABAY_API_KEY") || env("PEXELS_API_KEY"),
       push: env("VAPID_PUBLIC_KEY") && env("VAPID_PRIVATE_KEY"),
+      google_oauth: env("GOOGLE_CLIENT_ID") && env("GOOGLE_CLIENT_SECRET"),
+      freesound: env("FREESOUND_API_KEY"),
     },
     voice_profile: Boolean(profile),
     kaggle,

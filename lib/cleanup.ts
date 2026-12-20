@@ -197,3 +197,17 @@ export async function cleanupShorts(): Promise<string[]> {
   if (done?.length) await deleteShorts(done);
   return out;
 }
+
+/**
+ * v3 üretimleri: Supabase Free 1 GB dolmasın diye 4 günden eski, "Yüklendi" işaretlenmemiş hazır shortların dosyaları ve kaydı silinir.
+ * Drive'daki uzun videolara dokunulmaz (kullanıcının kendi Drive'ı; "Yüklendi" deyince silinir).
+ */
+export async function cleanupProductions(): Promise<string[]> {
+  const cutoff = new Date(Date.now() - 4 * 864e5).toISOString();
+  const { data: stale } = await db().from("productions").select("id, title, video_path, thumb_path")
+    .eq("status", "rendered").in("kind", ["text_short", "ambient_short"]).lt("updated_at", cutoff).limit(100);
+  if (!stale?.length) return [];
+  await deleteFiles(stale.flatMap((p) => [p.video_path, p.thumb_path]).filter((x): x is string => Boolean(x)));
+  await must(db().from("productions").delete().in("id", stale.map((p) => p.id)), "eski üretimleri silme");
+  return [`${stale.length} süresi dolan short silindi`];
+}

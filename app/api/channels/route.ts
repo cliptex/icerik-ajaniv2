@@ -7,9 +7,12 @@ import { channelLimit } from "@/lib/limits";
 export const dynamic = "force-dynamic";
 
 export const GET = handle(async () => {
-  const [{ data, error }, limit] = await Promise.all([db().from("channels").select("*").order("created_at"), channelLimit()]);
+  const [{ data, error }, limit, { data: yt }] = await Promise.all([
+    db().from("channels").select("*").order("created_at"), channelLimit(),
+    db().from("youtube_accounts").select("channel_id, youtube_title, youtube_channel_id, updated_at"),   // yenileme anahtarı asla dönmez
+  ]);
   if (error) throw new Error(error.message);
-  return NextResponse.json({ ok: true, channels: data, limit });
+  return NextResponse.json({ ok: true, channels: data, limit, youtube: yt ?? [] });
 });
 
 const Body = z.object({

@@ -7,7 +7,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import { spawn } from "node:child_process";
-import { mkdtemp, writeFile, readFile, rm, stat, appendFile } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm, stat, appendFile, open as fsOpen } from "node:fs/promises";
 import { tmpdir, cpus } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -910,6 +910,418 @@ async function publishItem(item) {
 // 150 dk sonra worker hiç iş almıyordu). Kod güncellendiyse iş arasında durulur.
 let codeChanged = () => false;
 let lastWorkAt = Date.now();
+/* ═════════════ v3: sessiz kanallar (ambiyans + yazılı shorts) ═════════════
+ * productions tablosu. Seslendirme yok: ses soundscape.py ile kodla üretilir ya da Freesound CC0 kayıtlarından karışır.
+ * Uzun videolar saatlerce sürer; dosya Supabase'e konmaz, doğrudan YouTube'a parça parça yüklenir. */
+
+const FREESOUND = process.env.FREESOUND_API_KEY;
+
+/** Freesound'da CC0 kayıt arar, en uygun önizlemeyi (HQ mp3) indirir. Anahtar yoksa null. */
+async function freesoundFile(query, dir, minDur = 30) {
+  if (!FREESOUND) return null;
+  const params = new URLSearchParams({
+    query, token: FREESOUND, page_size: "15", sort: "rating_desc",
+    filter: `license:"Creative Commons 0" duration:[${minDur} TO 1200]`,
+    fields: "id,name,duration,previews,avg_rating,num_downloads",
+  });
+  const r = await fetch(`https://freesound.org/apiv2/search/text/?${params}`);
+  if (!r.ok) { log("freesound arama", r.status, query); return null; }
+  const res = (await r.json()).results || [];
+  const pick = res.sort((a, b) => (b.avg_rating || 0) * Math.log10(10 + (b.num_downloads || 0))
+    - (a.avg_rating || 0) * Math.log10(10 + (a.num_downloads || 0)))[0];
+  if (!pick) return null;
+  const dest = path.join(dir, `fs-${pick.id}.mp3`);
+  await fetchFile(pick.previews["preview-hq-mp3"], dest);
+  return { file: dest, credit: `"${pick.name}" (freesound.org/s/${pick.id}, CC0)` };
+}
+
+/** Plan katmanlarından ses yatağı (WAV). freesound katmanları indirilip "file" katmanına çevrilir. */
+async function buildBed(audio, seconds, dir, seed) {
+  const layers = [];
+  const credits = [];
+  for (const l of audio?.layers || []) {
+    if (l.type === "freesound") {
+      const f = await freesoundFile(l.query, dir).catch((e) => { log("freesound", e.message); return null; });
+      if (f) { layers.push({ type: "file", path: f.file, level: l.level ?? 0.6 }); credits.push(f.credit); }
+      else if (l.fallback) layers.push({ type: l.fallback, level: l.level ?? 0.6 });
+    } else layers.push(l);
+  }
+  if (!layers.length) layers.push({ type: "pink_noise", level: 0.5 });
+  const spec = path.join(dir, `spec-${seed}.json`);
+  const out = path.join(dir, `bed-${seed}.wav`);
+  await writeFile(spec, JSON.stringify({ seed, layers }));
+  await run(PY, [path.join(HERE, "soundscape.py"), "--spec", spec, "--out", out, "--seconds", String(Math.ceil(seconds))]);
+  return { wav: out, credits };
+}
+
+/** Stok klipten dikişsiz döngü parçası: [F..L) bölümü, sonunda [0..F) ile çapraz geçer → başa dönüş görünmez. */
+async function loopSegment(clip, { w, h, maxLen = 40, grade = "", dir, name = "seg" }) {
+  const dur = await duration(clip);
+  const F = 2;
+  const L = Math.max(8, Math.min(maxLen, dur - 0.5));
+  const out = path.join(dir, `${name}.mp4`);
+  const fit = `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},fps=30,format=yuv420p${grade ? "," + grade : ""}`;
+  const fc = `[0:v]${fit},split=2[a][b];[a]trim=${F}:${L},setpts=PTS-STARTPTS[main];[b]trim=0:${F},setpts=PTS-STARTPTS[head];` +
+    `[main][head]xfade=transition=fade:duration=${F}:offset=${(L - 2 * F).toFixed(2)}[v]`;
+  await ffmpeg(["-i", clip, "-filter_complex", fc, "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27",
+    "-g", "60", "-pix_fmt", "yuv420p", out], dir);
+  return out;
+}
+
+const GRADE = {
+  cozy: "eq=saturation=0.9:gamma=0.95,colorbalance=rs=0.06:gs=0.02:bs=-0.05,vignette=PI/5",
+  night: "eq=brightness=-0.06:saturation=0.85,colorbalance=bs=0.06,vignette=PI/4",
+  fresh: "eq=saturation=1.08:contrast=1.03",
+  calm: "eq=saturation=0.95,vignette=PI/6",
+};
+
+function escDraw(t) {
+  return String(t).replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\u2019").replace(/%/g, "\\%");
+}
+
+/** Kapak: döngü parçasından kare + büyük başlık + süre rozeti */
+async function ambientThumb(seg, { text, badge, dir }) {
+  const out = path.join(dir, "thumb.jpg");
+  const lines = String(text || "").toUpperCase().split(/\n|\|/).map((x) => x.trim()).filter(Boolean).slice(0, 2);
+  const draws = lines.map((l, i) =>
+    `drawtext=${DRAWFONT}:text='${escDraw(l)}':fontcolor=white:fontsize=${i === 0 ? 96 : 76}:borderw=5:bordercolor=black@0.7:` +
+    `x=(w-text_w)/2:y=h*0.62+${i * 110}`);
+  if (badge) draws.push(`drawbox=x=w-360:y=40:w=320:h=110:color=black@0.55:t=fill,drawtext=${DRAWFONT}:text='${escDraw(badge)}':` +
+    `fontcolor=white:fontsize=72:x=w-200-text_w/2:y=58`);
+  await ffmpeg(["-ss", "3", "-i", seg, "-frames:v", "1", "-vf", ["scale=1280:720", "eq=brightness=0.03:contrast=1.08", ...draws].join(","), "-q:v", "3", out], dir);
+  return out;
+}
+
+async function encodeAac(wav, out, dir, { start = 0, len = null, fade = 0 } = {}) {
+  const af = fade ? [`afade=t=in:d=${fade}`, len ? `afade=t=out:st=${Math.max(0, len - fade)}:d=${fade}` : null].filter(Boolean).join(",") : null;
+  await ffmpeg(["-ss", String(start), ...(len ? ["-t", String(len)] : []), "-i", wav, ...(af ? ["-af", af] : []),
+    "-c:a", "aac", "-b:a", "160k", out], dir);
+  return out;
+}
+
+/** Uzun ambiyans videosu + türeyen shortlar */
+async function renderAmbient(prod, dir) {
+  const plan = prod.plan || {};
+  const hours = Math.max(0.5, Math.min(Number(plan.hours) || 3, 10));
+  const total = Math.round(hours * 3600);
+  const clips = await stockClips(plan.visual_queries || ["rain window cozy"], "landscape", 1, dir);
+  if (!clips.length) throw new Error("uygun stok görüntü bulunamadı");
+  const seg = await loopSegment(clips[0].file, { w: 1920, h: 1080, grade: GRADE[plan.grade] || GRADE.calm, dir });
+  const bedSec = 900;
+  const { wav, credits } = await buildBed(plan.audio, bedSec, dir, Number(plan.seed) || Math.floor(Math.random() * 1e6));
+  const bedAac = await encodeAac(wav, path.join(dir, "bed.m4a"), dir);
+  const final = path.join(dir, "ambient.mp4");
+  log(`ambiyans: ${hours} saat birleştiriliyor`);
+  await ffmpeg(["-stream_loop", "-1", "-i", seg, "-stream_loop", "-1", "-i", bedAac, "-map", "0:v", "-map", "1:a",
+    "-c", "copy", "-t", String(total), final], dir);
+  const thumb = await ambientThumb(seg, { text: plan.thumb_text || prod.title, badge: `${hours % 1 ? hours.toFixed(1) : hours} HOURS`, dir });
+
+  // türeyen dikey shortlar (aynı sahne ve ses)
+  const shorts = [];
+  for (const [i, sp] of (plan.shorts || []).slice(0, 3).entries()) {
+    const len = Math.max(12, Math.min(Number(sp.seconds) || 20, 45));
+    const v = path.join(dir, `short-${i}.mp4`);
+    const a = await encodeAac(wav, path.join(dir, `short-${i}.m4a`), dir, { start: 60 * (i + 1), len, fade: 1.5 });
+    const cap = String(sp.caption || "").slice(0, 60);
+    const vf = ["scale=-2:1920", "crop=1080:1920", ...(cap ? [`drawtext=${DRAWFONT}:text='${escDraw(cap)}':fontcolor=white:fontsize=64:` +
+      `borderw=4:bordercolor=black@0.6:x=(w-text_w)/2:y=h*0.16`] : [])].join(",");
+    await ffmpeg(["-stream_loop", "-1", "-i", seg, "-i", a, "-map", "0:v", "-map", "1:a", "-vf", vf, "-t", String(len),
+      "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "copy", "-shortest", v], dir);
+    shorts.push({ file: v, len, spec: sp });
+  }
+  return { final, thumb, total, credits, shorts };
+}
+
+/** ASS: satırlar sırayla belirir ve ekranda kalır (blok dikey ortalı) */
+function textAss(lines, times, total, { accent = "&H0033CCFF" } = {}) {
+  const wrap = (t, n = 20) => {
+    const out = []; let cur = "";
+    for (const w of String(t).split(/\s+/)) {
+      if ((cur + " " + w).trim().length > n && cur) { out.push(cur); cur = w; } else cur = (cur + " " + w).trim();
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+  const wrapped = lines.map((l) => wrap(l));
+  const lh = 92, gap = 46;
+  const blockH = wrapped.reduce((n, w) => n + w.length * lh, 0) + gap * (wrapped.length - 1);
+  let y = Math.max(260, (1920 - blockH) / 2);
+  const ev = [];
+  wrapped.forEach((w, i) => {
+    const txt = w.map((x) => x.replace(/[{}\\]/g, "")).join("\\N");
+    const hl = /^\*(.*)\*$/.test(lines[i].trim());
+    const body = hl ? txt.replace(/^\*|\*$/g, "") : txt;
+    ev.push(`Dialogue: 0,${assTime(times[i])},${assTime(total)},T,,0,0,0,,{\\an8\\pos(540,${Math.round(y)})\\fad(350,0)${hl ? `\\c${accent}` : ""}}${body}`);
+    y += w.length * lh + gap;
+  });
+  return `[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: T,${FONT},84,&H00FFFFFF,&H000000FF,&H00000000,&H78000000,-1,0,0,0,100,100,0,0,1,4,2,8,70,70,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+${ev.join("\n")}
+`;
+}
+
+/** Yazılı short: karartılmış dikey arka plan + sırayla beliren satırlar + sessiz müzik/doğa yatağı */
+async function renderTextShort(prod, dir) {
+  const plan = prod.plan || {};
+  const lines = (plan.lines || []).map((l) => String(l).trim()).filter(Boolean).slice(0, 7);
+  if (!lines.length) throw new Error("yazı satırı yok");
+  const times = [];
+  let t = 0.4;
+  for (const l of lines) { times.push(t); t += 0.7 + l.replace(/\*/g, "").split(/\s+/).length / 3.0; }
+  const total = Math.max(6, Math.min(t + Number(plan.hold ?? 2.2), 28));
+  const clips = await stockClips(plan.bg_queries || ["dark moody clouds"], "portrait", 1, dir).catch(() => []);
+  const bg = clips[0]?.file;
+  const assFile = path.join(dir, "t.ass");
+  await writeFile(assFile, textAss(lines, times, total));
+  const { wav } = await buildBed(plan.audio || { layers: [{ type: "pad", level: 0.6, mood: "calm" }] }, total + 2, dir, Number(plan.seed) || 1);
+  const a = await encodeAac(wav, path.join(dir, "a.m4a"), dir, { len: total, fade: 1 });
+  const out = path.join(dir, "text.mp4");
+  const look = "eq=brightness=-0.22:saturation=0.8,boxblur=3:1";
+  const input = bg ? ["-stream_loop", "-1", "-i", bg] : ["-f", "lavfi", "-i", "color=c=0x101418:s=1080x1920:r=30"];
+  await ffmpeg([...input, "-i", a, "-map", "0:v", "-map", "1:a", "-vf",
+    `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,${look},ass=${B(assFile)}`,
+    "-t", total.toFixed(2), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "copy", out], dir);
+  const thumb = path.join(dir, "thumb.jpg");
+  await ffmpeg(["-ss", String(Math.max(0, total - 1)), "-i", out, "-frames:v", "1", "-q:v", "3", thumb], dir);
+  return { final: out, thumb, total };
+}
+
+/* ───────────── YouTube: parça parça (resumable) yükleme ───────────── */
+
+async function ytAccount(channelId) {
+  const { data } = await sb.from("youtube_accounts").select("*").eq("channel_id", channelId).maybeSingle();
+  return data;
+}
+
+async function ytUpload(acc, file, meta) {
+  let token = await accessToken(acc.refresh_token);
+  const size = (await stat(file)).size;
+  const init = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8",
+      "X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": String(size) },
+    body: JSON.stringify(meta),
+  });
+  if (!init.ok) throw new Error(`YouTube başlatma ${init.status}: ${(await init.text()).slice(0, 400)}`);
+  const url = init.headers.get("location");
+  const CHUNK = 64 * 1024 * 1024;
+  const fh = await fsOpen(file, "r");
+  let tokenAt = Date.now();
+  try {
+    let off = 0;
+    while (off < size) {
+      const len = Math.min(CHUNK, size - off);
+      const buf = Buffer.alloc(len);
+      await fh.read(buf, 0, len, off);
+      if (Date.now() - tokenAt > 40 * 60e3) { token = await accessToken(acc.refresh_token); tokenAt = Date.now(); }
+      let res;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+          res = await fetch(url, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Length": String(len),
+            "Content-Range": `bytes ${off}-${off + len - 1}/${size}` }, body: buf });
+          if (res.status < 500) break;
+        } catch (e) { log("yükleme parçası tekrar", e.message); }
+        await sleep(5000 * (attempt + 1));
+      }
+      if (!res) throw new Error("YouTube parçası gönderilemedi");
+      if (res.status === 308) {
+        const range = res.headers.get("range");
+        off = range ? Number(range.split("-")[1]) + 1 : off + len;
+        if (off % (CHUNK * 8) < CHUNK) log(`YouTube yükleme %${Math.round((off / size) * 100)}`);
+        continue;
+      }
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.id) throw new Error(`YouTube yükleme ${res.status}: ${JSON.stringify(j).slice(0, 400)}`);
+      return j.id;
+    }
+    throw new Error("YouTube yükleme bitmeden dosya sona erdi");
+  } finally { await fh.close(); }
+}
+
+async function ytThumb(acc, videoId, file) {
+  const token = await accessToken(acc.refresh_token);
+  const r = await fetch(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${videoId}`, {
+    method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/jpeg" }, body: await readFile(file),
+  });
+  if (!r.ok) log("kapak yüklenemedi (kanalın telefonla doğrulanması gerekir):", r.status);
+}
+
+function ytMeta(prod, settings, { title, description, tags, publishAt, extraDesc = "" }) {
+  const mode = settings?.publish_mode === "schedule" ? "schedule" : settings?.publish_mode === "public" ? "public" : "private";
+  const future = mode === "schedule" && publishAt && new Date(publishAt) > new Date(Date.now() + 15 * 60e3);
+  return {
+    snippet: {
+      title: String(title).slice(0, 100), description: `${description || ""}${extraDesc}`.slice(0, 4900),
+      tags: (tags || []).slice(0, 30), categoryId: String(settings?.youtube_category_id || "22"),
+      defaultLanguage: settings?.language || "en", defaultAudioLanguage: settings?.language || "en",
+    },
+    status: {
+      privacyStatus: mode === "public" ? "public" : "private",
+      ...(future ? { publishAt: new Date(publishAt).toISOString() } : {}),
+      selfDeclaredMadeForKids: false,
+      containsSyntheticMedia: false,
+    },
+  };
+}
+
+// Google Drive'a parçalı yükleme (drive.file kapsamı: yalnızca uygulamanın kendi oluşturduğu dosyalar).
+// YouTube API denetimi geçilene kadar uzun ambiyans videoları buraya konur; kullanıcı Drive'dan YouTube'a elle yükler.
+async function driveFolder(token, name) {
+  const q = encodeURIComponent(`name='${name.replace(/'/g, "\\'")}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+  const found = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json());
+  if (found.files?.[0]?.id) return found.files[0].id;
+  const made = await fetch("https://www.googleapis.com/drive/v3/files?fields=id", {
+    method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder" }),
+  }).then((r) => r.json());
+  if (!made.id) throw new Error(`Drive klasörü açılamadı: ${JSON.stringify(made).slice(0, 300)}`);
+  return made.id;
+}
+
+async function driveUpload(acc, file, name, folderName, mime = "video/mp4") {
+  let token = await accessToken(acc.refresh_token);
+  const folder = await driveFolder(token, folderName);
+  const size = (await stat(file)).size;
+  const init = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mime, "X-Upload-Content-Length": String(size) },
+    body: JSON.stringify({ name, parents: [folder] }),
+  });
+  if (!init.ok) {
+    const t = await init.text();
+    if (init.status === 403 && /insufficient|scope/i.test(t)) throw new Error("Drive izni yok: kanalda YouTube bağlantısını kaldırıp yeniden bağla (yeni izin listesinde Drive var)");
+    throw new Error(`Drive başlatma ${init.status}: ${t.slice(0, 300)}`);
+  }
+  const url = init.headers.get("location");
+  const CHUNK = 64 * 1024 * 1024;
+  const fh = await fsOpen(file, "r");
+  let tokenAt = Date.now();
+  try {
+    let off = 0;
+    while (off < size) {
+      const len = Math.min(CHUNK, size - off);
+      const buf = Buffer.alloc(len);
+      await fh.read(buf, 0, len, off);
+      if (Date.now() - tokenAt > 40 * 60e3) { token = await accessToken(acc.refresh_token); tokenAt = Date.now(); }
+      let res;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+          res = await fetch(url, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Length": String(len), "Content-Range": `bytes ${off}-${off + len - 1}/${size}` }, body: buf });
+          if (res.status < 500) break;
+        } catch (e) { log("Drive parçası tekrar", e.message); }
+        await sleep(5000 * (attempt + 1));
+      }
+      if (!res) throw new Error("Drive parçası gönderilemedi");
+      if (res.status === 308) {
+        const range = res.headers.get("range");
+        off = range ? Number(range.split("-")[1]) + 1 : off + len;
+        continue;
+      }
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.id) throw new Error(`Drive yükleme ${res.status}: ${JSON.stringify(j).slice(0, 300)}`);
+      return { id: j.id, link: j.webViewLink || `https://drive.google.com/file/d/${j.id}/view` };
+    }
+    throw new Error("Drive yükleme bitmeden dosya sona erdi");
+  } finally { await fh.close(); }
+}
+
+// Kritik yazma: sessizce başarısız olmasın
+async function must(q, what) {
+  const { error } = await q;
+  if (error) throw new Error(`${what}: ${error.message}`);
+}
+
+// YouTube API projesi denetimden geçmeden otomatik yükleme yapılmaz: denetimsiz projeden yüklenen video kalıcı "özel" kilitlenir.
+const YT_AUTO = process.env.YOUTUBE_UPLOAD_ENABLED === "true";
+const safeName = (t) => String(t || "video").replace(/[^\p{L}\p{N} ._-]+/gu, "").trim().slice(0, 90) || "video";
+
+async function processProduction(prod) {
+  const dir = await mkdtemp(path.join(tmpdir(), "prod-"));
+  // Uzun işlerde "takıldı" sanılmasın: 5 dk'da bir canlılık sinyali
+  const alive = setInterval(() => { sb.from("productions").update({ status: "rendering" }).eq("id", prod.id).then(() => {}, () => {}); }, 5 * 60e3);
+  log(`üretim ${prod.id} (${prod.kind}) başladı: ${prod.title}`);
+  try {
+    const { data: ch } = await sb.from("channels").select("name, settings").eq("id", prod.channel_id).single();
+    const settings = ch?.settings || {};
+    const folderName = `Icerik Ajani - ${ch?.name || "kanal"}`;
+    const acc = await ytAccount(prod.channel_id);
+    if (prod.kind === "ambient" && !acc) throw new Error("Bu kanala Google/YouTube hesabı bağlı değil (Ayarlar → YouTube bağla); uzun videolar Drive'a ya da YouTube'a konur");
+
+    if (prod.kind === "text_short") {
+      const { final, thumb, total } = await renderTextShort(prod, dir);
+      const base = `productions/${prod.id}`;
+      let youtubeId = null;
+      if (acc && YT_AUTO) {
+        youtubeId = await ytUpload(acc, final, ytMeta(prod, settings, { ...prod.seo, title: prod.seo?.title || prod.title, publishAt: prod.publish_at }));
+        log(`YouTube'a yüklendi: ${youtubeId}`);
+      }
+      await upload(`${base}/video.mp4`, final, "video/mp4");
+      await upload(`${base}/thumb.jpg`, thumb, "image/jpeg");
+      await must(sb.from("productions").update({ status: youtubeId ? "uploaded" : "rendered", youtube_id: youtubeId, duration_sec: Math.round(total),
+        video_path: `${base}/video.mp4`, thumb_path: `${base}/thumb.jpg`, error: null }).eq("id", prod.id), "üretim kaydı");
+      return;
+    }
+
+    // Yalnızca kaydı açılmış türev short kadar kesit kurgula
+    const { data: kids } = await sb.from("productions").select("*").eq("parent_id", prod.id).order("created_at");
+    prod.plan = { ...(prod.plan || {}), shorts: (prod.plan?.shorts || []).slice(0, kids?.length ?? 0) };
+    const { final, thumb, total, credits, shorts } = await renderAmbient(prod, dir);
+    const creditTxt = credits.length ? `\n\nSounds: ${credits.join("; ")}` : "";
+    const base = `productions/${prod.id}`;
+    await upload(`${base}/thumb.jpg`, thumb, "image/jpeg");
+    let ytId = null, drive = null;
+    if (YT_AUTO) {
+      ytId = await ytUpload(acc, final, ytMeta(prod, settings, { ...prod.seo, title: prod.seo?.title || prod.title, publishAt: prod.publish_at, extraDesc: creditTxt }));
+      await ytThumb(acc, ytId, thumb);
+      log(`ambiyans YouTube'a yüklendi: ${ytId}`);
+    } else {
+      drive = await driveUpload(acc, final, `${safeName(prod.seo?.title || prod.title)}.mp4`, folderName);
+      log(`ambiyans Drive'a kondu: ${drive.id}`);
+    }
+    // Açıklamaya ses kaynakları eklenir (CC0 olsa da kaynak göstermek iyi)
+    const seo = creditTxt ? { ...prod.seo, description: `${prod.seo?.description || ""}${creditTxt}` } : prod.seo;
+    await must(sb.from("productions").update({ status: ytId ? "uploaded" : "rendered", youtube_id: ytId, drive_file_id: drive?.id ?? null,
+      drive_link: drive?.link ?? null, thumb_path: `${base}/thumb.jpg`, seo, duration_sec: total, error: null }).eq("id", prod.id), "üretim kaydı");
+
+    for (const [i, s] of shorts.entries()) {
+      const kid = kids?.[i];
+      if (!kid) continue;
+      try {
+        if (ytId) {
+          const sid = await ytUpload(acc, s.file, ytMeta(kid, settings, { ...kid.seo, title: kid.seo?.title || kid.title, publishAt: kid.publish_at,
+            extraDesc: `\n\nFull ${prod.plan?.hours || ""}h version: https://youtu.be/${ytId}` }));
+          await must(sb.from("productions").update({ status: "uploaded", youtube_id: sid, duration_sec: Math.round(s.len), error: null }).eq("id", kid.id), "short kaydı");
+        } else {
+          const kb = `productions/${kid.id}`;
+          await upload(`${kb}/video.mp4`, s.file, "video/mp4");
+          await must(sb.from("productions").update({ status: "rendered", video_path: `${kb}/video.mp4`, duration_sec: Math.round(s.len), error: null }).eq("id", kid.id), "short kaydı");
+        }
+      } catch (e) {
+        await sb.from("productions").update({ status: "failed", error: e.message.slice(0, 2000) }).eq("id", kid.id); // best-effort: ana video yine de hazır
+      }
+    }
+  } catch (e) {
+    log(`üretim ${prod.id} HATA`, e.message);
+    const permanent = /bağlı değil|stok görüntü bulunamadı|yazı satırı yok|Drive izni yok/.test(e.message);
+    await sb.from("productions").update({
+      status: permanent || prod.attempts >= 3 ? "failed" : "queued", error: e.message.slice(0, 4000),
+    }).eq("id", prod.id);
+  } finally {
+    clearInterval(alive);
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 const ON_KAGGLE = Boolean(process.env.KAGGLE_KERNEL_RUN_TYPE || process.env.KAGGLE_URL_BASE);
 // Kaggle'da kuyruk bu kadar dakika boş kalırsa çık (GPU kotası boşa harcanmasın)
 const IDLE_EXIT_MS = Number(process.env.IDLE_EXIT_MIN || (ON_KAGGLE ? 25 : 0)) * 60e3;
@@ -949,7 +1361,16 @@ async function runOnce(runStarted = Date.now()) {
     const { data, error } = await sb.rpc("claim_render_job");
     if (error) throw new Error(`claim: ${error.message}`);
     const job = Array.isArray(data) ? data[0] : data;
-    if (!job) break;
+    if (!job) {
+      // v3 sessiz kanallar: ambiyans videoları ve yazılı shortlar
+      const { data: pd, error: pe } = await sb.rpc("claim_production");
+      if (pe) { log("üretim kuyruğu:", pe.message); break; }
+      const prod = Array.isArray(pd) ? pd[0] : pd;
+      if (!prod) break;
+      await processProduction(prod);
+      lastWorkAt = Date.now();
+      continue;
+    }
     await processJob(job);
     lastWorkAt = Date.now();
     // Ses bitince video/short işlerinin hemen kuyruğa girmesi için otomatik pilotu tetikle (best-effort)
@@ -967,7 +1388,7 @@ async function runOnce(runStarted = Date.now()) {
   if (!process.argv.includes("--loop")) log("bitti");
 }
 
-export { renderVideo, buildAss };
+export { renderVideo, buildAss, loopSegment, buildBed, renderTextShort, ambientThumb, encodeAac, textAss };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
