@@ -140,14 +140,54 @@ def expand_religious(text: str) -> str:
     return re.sub(r"  +", " ", text).strip()
 
 
-_PLAIN = str.maketrans({"â": "a", "î": "i", "û": "u", "Â": "A", "Î": "İ", "Û": "U"})
+# Arapça/Farsça kökenli kelimelerde UZUN ünlü: model şapkayı tanımıyor, ğ ise önceki ünlüyü uzatıyor
+# (câsus → cağsus, sadâkat → sadağkat). Ölçüldü: Whisper kelimeyi yine doğru duyuyor, ünlü belirgin uzuyor.
+# Kök + Türkçe ekler eşleşir (casusluk, sadakatini). Kısa ve başka kelimenin başı olabilecek kökler (vali→valiz,
+# kadı→kadın) bilerek yok. Panelden eklenen okunuş sözlüğü bunun üstüne yazılabilir.
+LONG_VOWEL_STEMS = {
+    "casus": "cağsus", "sadakat": "sadağkat", "adalet": "adağlet", "ibadet": "ibağdet", "kıyamet": "kıyağmet",
+    "ahiret": "ağhiret", "zalim": "zağlim", "selam": "selağm", "islam": "islağm", "imam": "imağm", "iman": "imağn",
+    "kuran": "kurağn", "ayet": "ağyet", "şahit": "şağhit", "şahid": "şağhid", "kanun": "kağnun", "katip": "kağtip",
+    "hatıra": "hağtıra", "mübarek": "mübağrek", "itilaf": "itilağf", "cami": "cağmi", "sahabe": "sahağbe",
+    "cihat": "cihağt", "cihad": "cihağd", "alim": "ağlim", "alem": "ağlem", "amin": "ağmin", "tarih": "tağrih",
+    "inayet": "inağyet", "kerametl": "kerağmetl", "keramet": "kerağmet", "rivayet": "rivağyet", "nasihat": "nasiyhat",
+    "şefaat": "şefağat", "kainat": "kağinat", "hidayet": "hidağyet", "ziyaret": "ziyağret", "hilafet": "hilağfet",
+    "saadet": "saağdet", "kanaat": "kanağat", "cemaat": "cemağat", "ticaret": "ticağret", "esaret": "esağret",
+}
+_TR = "a-zçğıöşüâîû"
 
 
+def long_vowels(text: str) -> str:
+    def rep(m: re.Match) -> str:
+        w = m.group(0)
+        stem, rest = m.group(1), m.group(2)
+        if rest.startswith("oğl"):   # soyadı: İmamoğlu, Selamoğlu
+            return w
+        key = ("i" if stem[0] == "İ" else "ı" if stem[0] == "I" else stem[0].lower()) + stem[1:]
+        dst = LONG_VOWEL_STEMS[key]
+        if w[0].isupper():
+            dst = ("İ" if dst[0] == "i" else dst[0].upper()) + dst[1:]
+        return dst + rest
+    # Büyük/küçük harf duyarsız eşleşme yerine iki biçim açıkça yazılır: (?i) ı ile i'yi eşit sayıp alım → alim yapıyordu
+    forms = []
+    for st in LONG_VOWEL_STEMS:
+        forms += [st, ("İ" if st[0] == "i" else "I" if st[0] == "ı" else st[0].upper()) + st[1:]]
+    stems = "|".join(sorted(map(re.escape, forms), key=len, reverse=True))
+    pat = rf"(?<![{_TR}A-ZÇĞİÖŞÜ])({stems})([{_TR}]*)(?![{_TR}])"
+    return re.sub(pat, rep, text)
+
+
+# Şapka: k/g/l'den sonra inceltme (Kâbe, hikâye, lâle) → düz a; başka yerde uzunluk (Kur'ân, câmi) → ağ
 def plain_marks(text: str) -> str:
-    """Şapkalı harfleri düz harfe çevirir ve kelime içi kesme işaretini kaldırır (Kur'ân → Kuran, i'tilâf → itilaf).
-    Model şapkalı harfleri ve kelime ortasındaki kesmeyi tanımadığı için yanlış okuyordu. En sonda uygulanır."""
-    text = text.translate(_PLAIN)
-    return re.sub(r"(?<=\w)['’](?=\w)", "", text)
+    """Uzun ünlüleri ğ ile yazar, şapkaları kaldırır ve kelime içi kesmeyi siler (Kur'ân → Kurağn, i'tilâf → itilağf).
+    Model şapkalı harfi ve kelime ortasındaki kesmeyi tanımıyor. En sonda uygulanır."""
+    text = re.sub(r"(?<=\w)['’](?=\w)", "", text)
+    text = long_vowels(text)
+    text = re.sub(r"(?<=[kglKGL])â", "a", text)
+    text = re.sub(r"(?<=[kglKGL])Â", "A", text)
+    text = re.sub(r"â(?=[bcçdfghjklmnprsştvyz])", "ağ", text)
+    text = re.sub(r"Â(?=[bcçdfghjklmnprsştvyz])", "Ağ", text)
+    return text.translate(str.maketrans({"â": "a", "î": "i", "û": "u", "Â": "A", "Î": "İ", "Û": "U"}))
 
 
 def prepare_for_tts(text: str, lex: dict | None, normalize, spell) -> str:
