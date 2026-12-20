@@ -53,5 +53,6 @@ export function extFromMime(mime: string) {
   if (mime.includes("mpeg") || mime.includes("mp3")) return "mp3";
   if (mime.includes("wav")) return "wav";
   if (mime.includes("ogg")) return "ogg";
+  if (mime.includes("flac")) return "flac";
   return "bin";
 }

@@ -104,7 +104,8 @@ export default function Settings() {
           </div>
           <p className="small muted" style={{ margin: "6px 0 12px" }}>
             Bütün videolar bu kayıtlardan çıkarılan senin sesinle seslendirilir. Sesini değiştirmek istersen metinleri yeniden oku.
-            Sessiz bir oda ve telefon mikrofonu yeterli.
+            Sessiz bir oda ve telefon mikrofonu yeterli. Harici mikrofonla aldığın kaydı "Dosya yükle" ile de ekleyebilirsin
+            (wav, mp3, m4a, flac); tek dosyada 20-60 saniye net konuşma yeterli.
           </p>
           {voice?.profile && (
             <div className="card" style={{ background: "var(--bg-2)", marginBottom: 12 }}>
@@ -129,10 +130,10 @@ export default function Settings() {
                 <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} style={{ marginTop: 3 }} />
                 Bu kayıtlardaki ses bana ait ve videolarımda kullanılmasına izin veriyorum.
               </label>
-              <button className="btn primary block" disabled={busy || !consent || recorded < 2} onClick={saveProfile}>
+              <button className="btn primary block" disabled={busy || !consent || recorded < 1} onClick={saveProfile}>
                 {busy ? "Kaydediliyor…" : `Ses profilini ${voice?.profile ? "güncelle" : "kaydet"} · ${recorded}/3`}
               </button>
-              {recorded < 2 && <div className="xs muted">En az 2 metni kaydet.</div>}
+              {recorded < 1 && <div className="xs muted">En az bir kayıt ekle (2-3 metin daha iyi sonuç verir).</div>}
             </div>
           </details>
         </section>

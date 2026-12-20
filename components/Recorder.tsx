@@ -2,7 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { mediaUrl, uploadSigned } from "./api";
-import { IconCheck, IconMic } from "./Icons";
+import { IconCheck, IconMic, IconUpload } from "./Icons";
+
+const MIME_BY_EXT: Record<string, string> = {
+  wav: "audio/wav", mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", flac: "audio/flac",
+  ogg: "audio/ogg", opus: "audio/ogg", webm: "audio/webm",
+};
 
 function pickMime() {
   if (typeof MediaRecorder === "undefined") return "";
@@ -13,7 +18,7 @@ function pickMime() {
 }
 
 /**
- * Tarayıcıdan ses kaydı: Kaydet → Durdur → Dinle → Kaydet (Storage'a yükler).
+ * Tarayıcıdan ses kaydı ya da hazır ses dosyası: Kaydet/Dosya yükle → Dinle → Bunu kullan (Storage'a yükler).
  * `target`: /api/media/upload-url gövdesi (kind + id'ler).
  */
 export default function Recorder({
@@ -37,6 +42,7 @@ export default function Recorder({
   const startedAt = useRef(0);
   const durRef = useRef(0);
   const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  const fileInput = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setExistingUrl("");
@@ -73,6 +79,26 @@ export default function Recorder({
     }
   }
 
+  /** Hazır ses dosyası seç (harici mikrofonla alınmış kayıt): dinlenir, sonra "Bunu kullan" ile yüklenir. */
+  async function pickFile(f: File | undefined) {
+    setErr("");
+    if (!f) return;
+    if (f.size > 45 * 1024 * 1024) { setErr("Dosya 45 MB'tan büyük. Daha kısa bir kayıt ya da mp3/m4a seç."); return; }
+    const type = f.type || MIME_BY_EXT[f.name.split(".").pop()?.toLowerCase() ?? ""] || "application/octet-stream";
+    const b = f.type ? f : new Blob([f], { type });
+    const url = URL.createObjectURL(b);
+    durRef.current = await new Promise<number>((resolve) => {
+      const a = new Audio();
+      a.preload = "metadata";
+      a.onloadedmetadata = () => resolve(Number.isFinite(a.duration) ? a.duration : 0);
+      a.onerror = () => resolve(0); // tarayıcı çözemese de worker (ffmpeg) okuyabilir
+      a.src = url;
+    });
+    setBlob(b);
+    setPreview(url);
+    setState("review");
+  }
+
   function stop() {
     clearInterval(timer.current);
     durRef.current = (Date.now() - startedAt.current) / 1000;
@@ -99,6 +125,9 @@ export default function Recorder({
       {state === "idle" && (
         <>
           <button className="btn sm rec" onClick={start}><IconMic />{existingPath ? "Yeniden kaydet" : "Kaydet"}</button>
+          <button className="btn sm" onClick={() => fileInput.current?.click()}><IconUpload />Dosya yükle</button>
+          <input ref={fileInput} type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.webm" hidden
+            onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ""; }} />
           {existingUrl && <audio controls src={existingUrl} preload="none" style={compact ? { height: 34 } : undefined} />}
         </>
       )}
