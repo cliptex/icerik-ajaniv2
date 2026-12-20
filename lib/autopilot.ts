@@ -249,6 +249,15 @@ export async function advanceOnce(): Promise<StepResult> {
     if (settings.long_video === "manual") {
       const cutoff = new Date(Date.now() - 3 * 24 * 3600e3).toISOString();
       await must(db().from("topics").delete().eq("channel_id", c.id).eq("status", "pending").lt("created_at", cutoff), "eski adayları temizleme");
+      // Adaylar listede kalmadan önce doğrulanır; yanlış olan doğrudan elenir
+      const { data: unchecked } = await db().from("topics").select("id, title").eq("channel_id", c.id).eq("status", "pending")
+        .is("checked_at", null).lt("auto_errors", MAX_AUTO_ERRORS).order("score", { ascending: false, nullsFirst: false }).limit(1);
+      for (const t of unchecked ?? []) {
+        return onTopic(t.id, c.name, "Aday doğrulanıyor", async () => {
+          const r = await stepVerify(t.id, { candidate: true });
+          return r.passed ? `doğru (${r.claims?.length} iddia) — listede` : `elendi: ${r.notes}`;
+        });
+      }
       const last = settings.last_research_at ? new Date(String(settings.last_research_at)) : null;
       const lastTry = settings.last_research_try ? new Date(String(settings.last_research_try)).getTime() : 0;
       if ((last && last.toISOString() >= dayStart) || Date.now() - lastTry < RESEARCH_RETRY_MS) continue;

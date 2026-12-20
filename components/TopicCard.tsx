@@ -74,6 +74,7 @@ export function TopicCard({ topic: t, channel, onChanged }: { topic: Topic; chan
       <div className="topic-meta">
         {channel && <span className="chname"><i />{channel.name}</span>}
         <span className={`pill ${STATUS_PILL[t.status] ?? ""}`}>{STATUS_TR[t.status] ?? t.status}</span>
+        {t.status === "pending" && <span className={`pill ${t.checked_at ? "ok" : ""}`}>{t.checked_at ? "Doğrulandı" : "Doğrulanıyor"}</span>}
         {t.score != null && <span>puan {t.score}</span>}
         <span style={{ marginLeft: "auto" }}>{ago(t.updated_at ?? t.created_at)}</span>
       </div>

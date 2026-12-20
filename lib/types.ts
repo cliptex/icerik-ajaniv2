@@ -38,6 +38,7 @@ export interface Topic {
   status: TopicStatus;
   notes: string | null;
   auto_errors?: number;
+  checked_at?: string | null;
   created_at: string;
   updated_at?: string;
   ready_at?: string | null;

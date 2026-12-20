@@ -45,11 +45,14 @@ export async function PATCH(req: Request, { params: p }: Ctx) {
   }
 
   // Elle uzun video modunda kanal başına günlük video hakkı (daily_videos, varsayılan 1)
+  // Elle modda doğrulanmış aday: tekrar doğrulanmadan doğrudan senaryoya geçer
+  let approvedChecked = false;
   if (action === "approve") {
-    const { data: t } = await db().from("topics").select("channel_id, status").eq("id", params.id).single();
+    const { data: t } = await db().from("topics").select("channel_id, status, checked_at").eq("id", params.id).single();
     const { data: ch } = t ? await db().from("channels").select("settings").eq("id", t.channel_id).single() : { data: null };
     const st = (ch?.settings ?? {}) as Record<string, unknown>;
     if (t && st.long_video === "manual") {
+      approvedChecked = Boolean((t as { checked_at?: string | null }).checked_at) && t.status === "pending";
       const dayStart = new Date(new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10) + "T00:00:00+03:00").toISOString();
       const { count } = await db().from("topics").select("id", { count: "exact", head: true })
         .eq("channel_id", t.channel_id).gte("approved_at", dayStart).neq("status", "rejected");
@@ -62,6 +65,7 @@ export async function PATCH(req: Request, { params: p }: Ctx) {
     action === "plan" ? { publish_state: "planned", remind_at: remindTime().toISOString(), reminded_at: null }
     : action === "unplan" ? { publish_state: null, remind_at: null, reminded_at: null }
     : { status: { approve: "approved", reject: "rejected", reset: "pending" }[action] };
+  if (approvedChecked) Object.assign(update, { status: "verified", approved_at: new Date().toISOString() });
   if (parsed.data.notes !== undefined) update.notes = parsed.data.notes;
 
   const { data, error } = await db().from("topics").update(update).eq("id", params.id).select().single();

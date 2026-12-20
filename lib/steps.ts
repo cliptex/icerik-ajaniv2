@@ -31,10 +31,14 @@ const VerifyOut = z.object({
     .min(1),
 });
 
-export async function stepVerify(topicId: string) {
+/**
+ * candidate: uzun video adayı (elle mod) — konu "pending" kalır. Geçerse checked_at dolar, geçmezse doğrudan elenir.
+ */
+export async function stepVerify(topicId: string, opts: { candidate?: boolean } = {}) {
   const topic = await getTopic(topicId);
-  if (!["approved", "verified"].includes(topic.status)) {
-    throw new HttpError(`Doğrulama için konu onaylı olmalı (şu an: ${topic.status})`, 409);
+  const allowed = opts.candidate ? ["pending"] : ["approved", "verified"];
+  if (!allowed.includes(topic.status)) {
+    throw new HttpError(`Doğrulama için konu ${opts.candidate ? "aday" : "onaylı"} olmalı (şu an: ${topic.status})`, 409);
   }
   const channel = await getChannel(topic.channel_id);
   const { data, usage } = await runAgent({
@@ -63,10 +67,13 @@ export async function stepVerify(topicId: string) {
   const passed = data.topic_ok && verifiedCount >= 2 && falseCount === 0;
 
   await must(
-    db().from("topics").update({
-      status: passed ? "verified" : "approved",
-      notes: passed ? data.notes : `⚠ Doğrulama geçmedi: ${data.notes}`,
-    }).eq("id", topic.id),
+    db().from("topics").update(
+      opts.candidate
+        ? passed
+          ? { checked_at: new Date().toISOString(), notes: data.notes }
+          : { status: "rejected", notes: `Doğrulama geçmedi, aday elendi: ${data.notes}` }
+        : { status: passed ? "verified" : "approved", notes: passed ? data.notes : `⚠ Doğrulama geçmedi: ${data.notes}` }
+    ).eq("id", topic.id),
     "doğrulama sonucunu kaydetme"
   );
 
