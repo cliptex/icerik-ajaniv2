@@ -11,7 +11,7 @@ import { db } from "./supabase";
  */
 const API = "https://api.kaggle.com/v1/kernels.KernelsApiService";
 const KERNEL_TITLE = "Icerik Ajani v2 Worker";
-const KERNEL_SLUG = "icerik-ajaniv2-worker";
+const KERNEL_SLUG = "icerik-ajani-v2-worker"; // Kaggle adresi başlıktan üretir: "Icerik Ajani v2 Worker" → icerik-ajani-v2-worker
 const REPO = process.env.GITHUB_REPO || "cliptex/icerik-ajaniv2";
 
 export function kaggleConfigured(): boolean {
@@ -37,7 +37,7 @@ async function call<T>(method: string, body: Record<string, unknown>): Promise<T
 }
 
 /** Kaggle oturumu çalışıyor ya da sırada mı? (durum adı ya da sayı olarak gelebilir) */
-/** n. paralel işçinin betik adı: 1 → icerik-ajaniv2-worker, 2 → icerik-ajaniv2-worker-2 */
+/** n. paralel işçinin betik adı: 1 → icerik-ajani-v2-worker, 2 → icerik-ajani-v2-worker-2 */
 const slugOf = (n: number) => (n <= 1 ? KERNEL_SLUG : `${KERNEL_SLUG}-${n}`);
 const titleOf = (n: number) => (n <= 1 ? KERNEL_TITLE : `${KERNEL_TITLE} ${n}`);
 const keyOf = (base: string, n: number) => (n <= 1 ? base : `${base}_${n}`);
