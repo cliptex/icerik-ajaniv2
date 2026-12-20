@@ -122,6 +122,11 @@ _RELIGIOUS = [
     (r"\(\s*r\.?\s*a\.?\s*\)", "radıyallahu anh"),
     (r"\(\s*c\.?\s*c\.?\s*\)", "celle celalühü"),
     (r"\(\s*k\.?\s*s\.?\s*\)", "kuddise sırruh"),
+    # Milattan önce / sonra: M.Ö., M.S., MÖ, MS (noktasız olanlar yalnızca sayının yanındayken)
+    (r"(?<![\w])M\.\s*Ö\.?", "milattan önce"),
+    (r"(?<![\w])M\.\s*S\.?(?![\w])", "milattan sonra"),
+    (r"(?<![\w])MÖ(?=\s*\d)|(?<=\d)\s*MÖ(?![\w])", " milattan önce"),
+    (r"(?<![\w])MS(?=\s*\d)|(?<=\d)\s*MS(?![\w])", " milattan sonra"),
     (r"(?<![\w])Hz\.\s*", "Hazreti "),
     (r"(?<![\w])hz\.\s*", "hazreti "),
 ]
@@ -130,8 +135,9 @@ _RELIGIOUS = [
 def expand_religious(text: str) -> str:
     """(s.a.v.) → sallallahu aleyhi vesellem, (a.s.) → aleyhisselam, Hz. → Hazreti …"""
     for pat, rep in _RELIGIOUS:
-        text = re.sub(pat, rep, text, flags=re.IGNORECASE if "Hz" not in pat and "hz" not in pat else 0)
-    return text
+        flags = 0 if ("Hz" in pat or "hz" in pat or "MÖ" in pat or "MS" in pat) else re.IGNORECASE
+        text = re.sub(pat, rep, text, flags=flags)
+    return re.sub(r"  +", " ", text).strip()
 
 
 _PLAIN = str.maketrans({"â": "a", "î": "i", "û": "u", "Â": "A", "Î": "İ", "Û": "U"})

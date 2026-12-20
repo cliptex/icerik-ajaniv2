@@ -174,6 +174,7 @@ def compress_gaps(wav: "torch.Tensor", sr: int, max_gap: float = 0.6, keep: floa
 # enerjiye bakan filtreler bunu yakalayamaz. Her parça Whisper ile dinlenir: metnin son kelimesinden
 # sonrası kesilir, kelimeler arası uzun boşluklar kısaltılır, metne hiç benzemeyen parça yeniden üretilir.
 _ASR = None
+_LAST_GOT: list[str] = []   # asr_clean'in son duyduğu kelimeler (kelime düzeyinde okunuş denetimi için)
 
 
 def _asr():
@@ -197,6 +198,8 @@ def _norm_words(t: str) -> list[str]:
 
 def asr_clean(wav: "torch.Tensor", sr: int, text: str):
     """(temiz_ses, benzerlik 0..1) döner. Whisper yoksa (ses, 1.0)."""
+    global _LAST_GOT
+    _LAST_GOT = []
     asr = _asr()
     if asr is None:
         return wav, 1.0
@@ -228,6 +231,7 @@ def asr_clean(wav: "torch.Tensor", sr: int, text: str):
     # benzerlik yalnızca kesilen kısma göre (sondaki mırıltı zaten atılıyor, cezalandırma)
     # harf düzeyinde: Whisper'ın yazım hatalarına (ek, ünlü) toleranslı
     sim = difflib.SequenceMatcher(None, "".join(exp), "".join(got[:end_i + 1])).ratio()
+    _LAST_GOT = [g for g in got[:end_i + 1] if g]
     start = max(0.0, words[0].start - 0.08)
     end = min(len(x) / sr, words[end_i].end + 0.18)
     # Araya giren mırıltı: harf düzeyinde hizalamada metinle neredeyse hiç örtüşmeyen kelimeler.
@@ -281,6 +285,34 @@ def asr_clean(wav: "torch.Tensor", sr: int, text: str):
     return y.unsqueeze(0), sim
 
 
+def word_errors(text: str, got: list[str]) -> list[str]:
+    """Metindeki kelimelerden Whisper'ın duymadığı/yanlış duyduklarını döner (casus → "jasuf", kimse → "kinçe").
+    Kelimeler sırayla hizalanır; 4 harften kısa kelimeler ve ekin farklı duyulması (kök aynıysa) tolere edilir."""
+    import difflib
+    exp = [w for w in _norm_words(text) if len(w) >= 4]
+    if not got or not exp:
+        return []
+    bad, j = [], 0
+    for w in exp:
+        best, best_k = 0.0, None
+        for k in range(j, min(len(got), j + 4)):          # sıradaki birkaç kelimeye bak
+            r = difflib.SequenceMatcher(None, w, got[k]).ratio()
+            # kök aynı, ek farklı duyulduysa (sadakatini ~ sadakatin) doğru say
+            stem = max(5, len(w) - 3)
+            if len(w) >= 6 and len(got[k]) >= stem and got[k][:stem] == w[:stem]:
+                r = max(r, 0.9)
+            if r > best:
+                best, best_k = r, k
+        if best >= 0.8 and best_k is not None:
+            j = best_k + 1
+        else:
+            bad.append(w)
+    return bad
+
+
+MAX_TRIES = int(os.environ.get("TTS_MAX_TRIES", "4"))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ref", required=True)
@@ -312,21 +344,28 @@ def main():
         t1 = time.time()
         pieces = []
         for i, chunk in enumerate(chunks):
-            best, best_sim = None, -1.0
-            for attempt in range(3):   # metne benzemeyen (mırıltılı/eksik) parça en fazla 2 kez yeniden üretilir
+            # Her parça Whisper ile dinlenir. Metne benzemeyen (mırıltı/eksik) ya da tek bir kelimesi yanlış okunan
+            # (casus → "cağsus/jasuf") parça farklı örneklemeyle yeniden üretilir; en az hatalı deneme seçilir.
+            best, best_key = None, None
+            temps = [0.65, 0.5, 0.8, 0.4]
+            for attempt in range(MAX_TRIES):
+                torch.manual_seed(1000 * i + attempt)
                 wav = model.generate(
                     chunk,
                     language_id=args.lang,
                     exaggeration=0.6,   # daha vurgulu, kendinden emin anlatım
                     cfg_weight=0.45,    # oturaklı tempo
-                    temperature=0.65 if attempt == 0 else 0.5,
+                    temperature=temps[attempt % len(temps)],
                 )
                 clean, sim = asr_clean(trim_artifacts(wav.cpu(), model.sr), model.sr, chunk)
-                if sim > best_sim:
-                    best, best_sim = clean, sim
-                if sim >= 0.6:
+                errs = word_errors(chunk, _LAST_GOT) if _ASR else []
+                key = (sim < 0.6, len(errs), -sim)          # önce mırıltısız, sonra en az yanlış kelime
+                if best_key is None or key < best_key:
+                    best, best_key = clean, key
+                if sim >= 0.6 and not errs:
                     break
-                print(f"[tts] parça {i + 1}: metne benzerlik {sim:.2f}, yeniden üretiliyor", flush=True)
+                why = f"yanlış okunan: {', '.join(errs[:4])}" if errs else f"metne benzerlik {sim:.2f}"
+                print(f"[tts] parça {i + 1}: {why} — yeniden üretiliyor ({attempt + 1}/{MAX_TRIES})", flush=True)
             pieces.append(compress_gaps(best, model.sr))
             pieces.append(pause)
             if COOLDOWN_SEC > 0:
