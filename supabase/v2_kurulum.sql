@@ -1,5 +1,5 @@
 -- İçerik Ajanı v2 — tek seferlik kurulum. Supabase → SQL Editor → hepsini yapıştır → Run.
--- supabase/migrations/0001-0017 dosyalarının sırayla birleşimidir (yerel Postgres'te denendi).
+-- supabase/migrations dosyalarının sırayla birleşimidir.
 
 -- ════════ 0001_init.sql ════════
 -- İçerik Ajanı Paneli — Supabase şeması
@@ -338,7 +338,7 @@ end; $$;
 revoke execute on function public.autopilot_tick() from public, anon, authenticated;
 
 select cron.unschedule('autopilot-advance') where exists (select 1 from cron.job where jobname = 'autopilot-advance');
-select cron.schedule('autopilot-advance', '7,37 * * * *', 'select public.autopilot_tick();');
+select cron.schedule('autopilot-advance', '7,22,37,52 * * * *', 'select public.autopilot_tick();');
 
 -- ════════ 0009_render_job_priority.sql ════════
 -- Kuyruk önceliği: sesi hazır olan videolar yeni seslendirmelerden önce render edilsin.
@@ -556,7 +556,8 @@ values
     'search_recency', 'any',
     'daily_videos', 1,
     'daily_topics', 4,
-    'daily_shorts', 3,
+    'daily_shorts', 10,
+    'long_video', 'manual',
     'shorts_per_video', 1,
     'religious', true,
     'guidance', 'Hedef çok izlenme ve YouTube İş Ortağı Programı. Her hadis ve ayet kaynağıyla (kitap ve numara / sure ve ayet) verilir; zayıf ya da uydurma rivayet kullanılmaz. Ayet meali Diyanet mealine sadık kalır. Peygamberler ve sahabe asla insan figürüyle gösterilmez. Cuma günleri ve kandillerde o güne özel içerik öne alınır.',
@@ -587,7 +588,8 @@ values
     'search_recency', 'any',
     'daily_videos', 1,
     'daily_topics', 4,
-    'daily_shorts', 3,
+    'daily_shorts', 10,
+    'long_video', 'manual',
     'shorts_per_video', 1,
     'guidance', 'Hedef çok izlenme ve YouTube İş Ortağı Programı. Her bölüm bir merak boşluğuyla biter. Kanıt ile tahmin ayrılır; kanıtı olmayan iddia "bir teoriye göre" diye verilir. Türk ve Osmanlı tarihinden gizemler düzenli yer alır.',
     'short_series', jsonb_build_array(
@@ -640,7 +642,6 @@ as $function$
 $function$;
 revoke execute on function public.claim_render_job() from public, anon, authenticated;
 
-
 -- ════════ 0018_service_role_grants.sql ════════
 -- 0018 (v2): Yeni Supabase projeleri public tablolara API rollerine otomatik yetki vermiyor.
 -- Sunucu yalnızca service_role ile bağlanır; anon/authenticated'a yetki VERİLMEZ (RLS açık, politika yok).
@@ -651,3 +652,10 @@ grant execute on all functions in schema public to service_role;
 alter default privileges in schema public grant select, insert, update, delete on tables to service_role;
 alter default privileges in schema public grant usage, select on sequences to service_role;
 alter default privileges in schema public grant execute on functions to service_role;
+
+-- ════════ 0019_v2_manual_long_10_shorts.sql ════════
+-- 0019 (v2): Uzun video elle (yalnızca konu adayları gelir, "Video yap" ile hazırlanır), kanal başına günde 10 short.
+-- Otomatik pilot 15 dakikada bir (günde 20 short için kapasite).
+update channels set settings = settings || '{"long_video": "manual", "daily_shorts": 10, "daily_videos": 1}'::jsonb
+where slug in ('dini', 'tarih');
+select cron.schedule('autopilot-advance', '7,22,37,52 * * * *', 'select public.autopilot_tick();');

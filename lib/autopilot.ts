@@ -244,6 +244,28 @@ export async function advanceOnce(): Promise<StepResult> {
       }
     }
 
+    /* 4a) Elle uzun video modu (long_video: "manual"): editör otomatik seçmez; sen "Video yap" deyince hat başlar.
+       Ajan her gün yalnızca konu adayı araştırır; 3 günden eski bekleyen adaylar silinir. */
+    if (settings.long_video === "manual") {
+      const cutoff = new Date(Date.now() - 3 * 24 * 3600e3).toISOString();
+      await must(db().from("topics").delete().eq("channel_id", c.id).eq("status", "pending").lt("created_at", cutoff), "eski adayları temizleme");
+      const last = settings.last_research_at ? new Date(String(settings.last_research_at)) : null;
+      const lastTry = settings.last_research_try ? new Date(String(settings.last_research_try)).getTime() : 0;
+      if ((last && last.toISOString() >= dayStart) || Date.now() - lastTry < RESEARCH_RETRY_MS) continue;
+      const today = dayStart.slice(0, 10);
+      const runsToday = settings.research_day === today ? Number(settings.research_runs ?? 0) : 0;
+      if (runsToday >= 3) continue;
+      await setSetting(c, { last_research_try: new Date().toISOString(), research_day: today, research_runs: runsToday + 1 });
+      await announce(`[${c.name}] Uzun video için konu adayları araştırılıyor`);
+      try {
+        const r = await researchTopics(c.id, Number(settings.daily_topics ?? 4));
+        await setSetting(c, { last_research_at: new Date().toISOString() });
+        return { idle: false, action: "Konu adayları hazır", detail: `${r.topics?.length ?? 0} aday — Video yap dersen hazırlanır`, channel: c.name };
+      } catch (e) {
+        return { idle: false, action: "Araştırma", channel: c.name, error: (e as Error).message.slice(0, 500) };
+      }
+    }
+
     const quota = Number(settings.daily_videos ?? 1);
     // Doğrulamada elenen konu kotadan düşmez: sadece bugün onaylanıp hâlâ yaşayan konular sayılır
     const { count: todayCount } = await db().from("topics").select("id", { count: "exact", head: true })
@@ -401,7 +423,8 @@ async function onShort(sh: { id: string; title: string }, channel: string, actio
   }
 }
 
-const SHORT_GEN_MAX_RUNS = 3; // aynı gün için en fazla 3 yazım denemesi (reddedilenlerin yerine)
+// Aynı gün için yazım denemesi: çağrı başına 3 short → gereken çağrı + 3 yedek (elenenlerin yerine)
+const shortGenMaxRuns = (daily: number) => Math.ceil(daily / 3) + 3;
 
 async function advanceStandaloneShorts(channels: Channel[]): Promise<StepResult | null> {
   const ids = channels.map((c) => c.id);
@@ -466,7 +489,7 @@ async function advanceStandaloneShorts(channels: Channel[]): Promise<StepResult 
   const dates = [...(istHour < 14 ? [today] : []), addDays(today, 1)];
   for (const c of channels) {
     const st = (c.settings ?? {}) as Record<string, unknown>;
-    const daily = Math.max(0, Math.min(Number(st.daily_shorts ?? 0), 10));
+    const daily = Math.max(0, Math.min(Number(st.daily_shorts ?? 0), 15));
     if (!daily) continue;
     for (const d of dates) {
       const { count } = await db().from("shorts").select("id", { count: "exact", head: true })
@@ -474,9 +497,9 @@ async function advanceStandaloneShorts(channels: Channel[]): Promise<StepResult 
       const missing = daily - (count ?? 0);
       if (missing <= 0) continue;
       const runs = ((st.short_gen_runs ?? {}) as Record<string, number>);
-      if ((runs[d] ?? 0) >= SHORT_GEN_MAX_RUNS) continue;
+      if ((runs[d] ?? 0) >= shortGenMaxRuns(daily)) continue;
       const lastTry = st.short_gen_try ? new Date(String(st.short_gen_try)).getTime() : 0;
-      if (Date.now() - lastTry < 20 * 60e3) continue; // hata/ret döngüsüne karşı 20 dk ara
+      if (Date.now() - lastTry < 10 * 60e3) continue; // hata/ret döngüsüne karşı 10 dk ara
       // Yalnızca son 3 günün sayaçları kalsın
       const kept = Object.fromEntries(Object.entries(runs).filter(([k]) => k >= addDays(today, -2)));
       await setSetting(c, { short_gen_runs: { ...kept, [d]: (runs[d] ?? 0) + 1 }, short_gen_try: new Date().toISOString() });

@@ -44,6 +44,20 @@ export async function PATCH(req: Request, { params: p }: Ctx) {
     return NextResponse.json({ ok: true, topic: data });
   }
 
+  // Elle uzun video modunda kanal başına günlük video hakkı (daily_videos, varsayılan 1)
+  if (action === "approve") {
+    const { data: t } = await db().from("topics").select("channel_id, status").eq("id", params.id).single();
+    const { data: ch } = t ? await db().from("channels").select("settings").eq("id", t.channel_id).single() : { data: null };
+    const st = (ch?.settings ?? {}) as Record<string, unknown>;
+    if (t && st.long_video === "manual") {
+      const dayStart = new Date(new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10) + "T00:00:00+03:00").toISOString();
+      const { count } = await db().from("topics").select("id", { count: "exact", head: true })
+        .eq("channel_id", t.channel_id).gte("approved_at", dayStart).neq("status", "rejected");
+      const quota = Number(st.daily_videos ?? 1);
+      if ((count ?? 0) >= quota) return fail(`Bu kanal için bugün ${quota} video hakkı kullanıldı. Ayarlar'dan "Günlük video"yu artırabilirsin.`, 409);
+    }
+  }
+
   const update: Record<string, unknown> =
     action === "plan" ? { publish_state: "planned", remind_at: remindTime().toISOString(), reminded_at: null }
     : action === "unplan" ? { publish_state: null, remind_at: null, reminded_at: null }

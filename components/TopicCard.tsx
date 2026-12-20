@@ -21,7 +21,7 @@ const TTL = 2 * 86400e3;
 
 type Action = "approve" | "reject" | "reset" | "plan" | "unplan" | "uploaded";
 const DONE_MSG: Record<Action, string> = {
-  approve: "Onaylandı — otomatik pilot hazırlayacak",
+  approve: "Video hazırlanacak — doğrulama, senaryo, ses ve kurgu sırayla yapılır",
   reject: "Elendi",
   reset: "Adaylara geri alındı",
   plan: "Bugün yüklenecek olarak işaretlendi, hatırlatma gelecek",
@@ -100,7 +100,7 @@ export function TopicCard({ topic: t, channel, onChanged }: { topic: Topic; chan
         {(t.status === "scripted" || t.status === "published") && <OpenPackage topic={t} />}
         {t.status === "pending" && (
           <>
-            <button className="btn sm ok" disabled={isBusy} onClick={() => act(t, "approve")}><IconCheck />Onayla</button>
+            <button className="btn sm ok" disabled={isBusy} onClick={() => act(t, "approve")}><IconCheck />Video yap</button>
             <button className="btn sm danger" disabled={isBusy} onClick={() => act(t, "reject")}><IconX />Ele</button>
           </>
         )}

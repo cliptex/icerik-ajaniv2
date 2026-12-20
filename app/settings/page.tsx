@@ -178,13 +178,20 @@ function ChannelCard({ c, save, onDeleted }: { c: Channel; save: (c: Channel, pa
         </label>
       </div>
       <div className="xs muted" style={{ marginTop: -6 }}>Otomatik pilot {s.autopilot === false ? "kapalı" : "açık"}</div>
+      <label className="field">Uzun video
+        <select defaultValue={s.long_video === "manual" ? "manual" : "auto"}
+          onChange={(e) => save(c, { settings: { long_video: e.target.value } })}>
+          <option value="manual">Ben "Video yap" deyince (her gün sadece konu adayları gelir)</option>
+          <option value="auto">Otomatik (editör seçer, video kendiliğinden hazırlanır)</option>
+        </select>
+      </label>
       <div className="row">
-        <label className="field grow">Günde video
+        <label className="field grow">{s.long_video === "manual" ? "Günlük video hakkı" : "Günde video"}
           <input type="number" inputMode="numeric" min={0} max={5} defaultValue={Number(s.daily_videos ?? 1)}
             onBlur={(e) => save(c, { settings: { daily_videos: Number(e.target.value) } })} />
         </label>
         <label className="field grow">Günde short
-          <input type="number" inputMode="numeric" min={0} max={10} defaultValue={Number(s.daily_shorts ?? 0)}
+          <input type="number" inputMode="numeric" min={0} max={15} defaultValue={Number(s.daily_shorts ?? 0)}
             onBlur={(e) => save(c, { settings: { daily_shorts: Number(e.target.value) } })} />
         </label>
       </div>

@@ -20,4 +20,4 @@ end; $$;
 revoke execute on function public.autopilot_tick() from public, anon, authenticated;
 
 select cron.unschedule('autopilot-advance') where exists (select 1 from cron.job where jobname = 'autopilot-advance');
-select cron.schedule('autopilot-advance', '7,37 * * * *', 'select public.autopilot_tick();');
+select cron.schedule('autopilot-advance', '7,22,37,52 * * * *', 'select public.autopilot_tick();');
