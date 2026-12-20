@@ -397,6 +397,15 @@ export async function stepEditor(channelId: string, maxApprove: number) {
 
 /* ───────────── v2: trend girdileri ───────────── */
 
+/** Modeller boş alanlara null yazabiliyor; opsiyonel alanlar için null → yok sayılır. */
+function stripNulls(v: unknown): unknown {
+  if (Array.isArray(v)) return v.filter((x) => x !== null).map(stripNulls);
+  if (v && typeof v === "object") {
+    return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== null).map(([k, x]) => [k, stripNulls(x)]));
+  }
+  return v;
+}
+
 const settingsOf = (c: Channel) => (c.settings ?? {}) as Record<string, unknown>;
 
 export async function trendBrief(channelId: string, format: "long" | "short") {
@@ -417,7 +426,7 @@ export function occasionsInput(channel: Channel) {
 
 /* ───────────── v2: trend analizi (YouTube Data API + trend ajanı) ───────────── */
 
-const TrendOut = z.object({
+const TrendOut = z.preprocess(stripNulls, z.object({
   summary: z.string().default(""),
   winning_topics: z.array(z.object({ topic: z.string(), why: z.string().optional(), examples: z.array(z.string()).default([]) })).default([]),
   title_patterns: z.array(z.string()).default([]),
@@ -428,7 +437,7 @@ const TrendOut = z.object({
   keywords: z.array(z.string()).default([]),
   avoid: z.array(z.string()).default([]),
   content_ideas: z.array(z.object({ title: z.string(), angle: z.string().optional() })).default([]),
-});
+}));
 
 /** Nişte en hızlı izlenen videoları çeker, kalıpları çıkarır, trend_reports'a yazar. */
 export async function stepTrend(channelId: string, format: "long" | "short") {
@@ -475,10 +484,10 @@ const SourceRefZ = z.object({
   narrator: z.string().optional(), url: z.string().url().optional().catch(undefined),
 }).partial().default({});
 
-const SeriesOut = z.object({
+const SeriesOut = z.preprocess(stripNulls, z.object({
   shorts: z.array(z.object({
     series: z.string().default("genel"),
-    occasion: z.string().nullable().optional(),
+    occasion: z.string().optional(),
     title: z.string().min(3),
     hook: z.string().default(""),
     on_screen_text: z.string().optional(),
@@ -489,7 +498,7 @@ const SeriesOut = z.object({
     entities: z.array(z.string()).default([]),
     mood: z.string().optional(),
   })).min(1),
-});
+}));
 
 /** Ağırlıklı ve dönüşümlü seri planı: son 14 günde az kullanılan seri öne geçer. */
 function planSeries(series: { key: string; weight?: number }[], usedCounts: Record<string, number>, n: number): string[] {
@@ -562,7 +571,7 @@ export async function stepShortSeries(channelId: string, forDate: string, count:
   return { shorts: inserted as Short[], usage };
 }
 
-const CheckOut = z.object({
+const CheckOut = z.preprocess(stripNulls, z.object({
   ok: z.boolean(),
   risk_level: z.enum(["low", "medium", "high"]).default("low"),
   summary: z.string().default(""),
@@ -572,7 +581,7 @@ const CheckOut = z.object({
     title: z.string().optional(), text: z.string().min(40).optional(), on_screen_text: z.string().optional(),
     source_ref: SourceRefZ.optional(),
   }).optional(),
-});
+}));
 
 /** Bağımsız short'u kaynaklarla doğrular + risk kontrolü. Geçerse verified, geçmezse rejected (temizlikte silinir). */
 export async function stepShortCheck(shortId: string) {

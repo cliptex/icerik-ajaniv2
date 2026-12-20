@@ -482,7 +482,7 @@ async function advanceStandaloneShorts(channels: Channel[]): Promise<StepResult 
       await setSetting(c, { short_gen_runs: { ...kept, [d]: (runs[d] ?? 0) + 1 }, short_gen_try: new Date().toISOString() });
       await announce(`[${c.name}] ${d} için ${missing} short yazılıyor`);
       try {
-        const r = await stepShortSeries(c.id, d, Math.min(missing, 5));
+        const r = await stepShortSeries(c.id, d, Math.min(missing, 3)); // 300 sn sınırı: tek çağrıda en fazla 3
         return { idle: false, action: "Short serisi yazıldı", detail: `${d}: ${r.shorts.length} short`, channel: c.name };
       } catch (e) {
         return { idle: false, action: "Short serisi", channel: c.name, error: (e as Error).message.slice(0, 500) };
