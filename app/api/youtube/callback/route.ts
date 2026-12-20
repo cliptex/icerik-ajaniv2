@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 const back = (origin: string, q: string) => NextResponse.redirect(`${origin}/settings?${q}`);
 
-// Google buraya döner: kod → yenileme anahtarı → hangi YouTube kanalı seçildi → kaydet
+// Google buraya döner: kod → yenileme anahtarı → hangi hesap → kaydet (videolar bu hesabın Drive'ına gider)
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const err = url.searchParams.get("error");
@@ -23,16 +23,15 @@ export async function GET(req: Request) {
   if (!tok.access_token) return back(url.origin, `yt=hata&m=${encodeURIComponent(tok.error_description || "token")}`);
   if (!tok.refresh_token) return back(url.origin, "yt=hata&m=" + encodeURIComponent("Yenileme anahtarı gelmedi; myaccount.google.com/permissions'tan uygulama iznini kaldırıp tekrar bağla"));
 
-  const me = await fetch("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", {
+  const me = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
     headers: { Authorization: `Bearer ${tok.access_token}` },
-  }).then((r) => r.json()) as { items?: { id: string; snippet: { title: string } }[] };
-  const yt = me.items?.[0];
-  if (!yt) return back(url.origin, "yt=hata&m=" + encodeURIComponent("Bu Google hesabında YouTube kanalı yok"));
+  }).then((r) => r.json()) as { sub?: string; email?: string };
+  if (!me.sub) return back(url.origin, "yt=hata&m=" + encodeURIComponent("Google hesabı okunamadı"));
 
   const { error } = await db().from("youtube_accounts").upsert({
-    channel_id: channelId, youtube_channel_id: yt.id, youtube_title: yt.snippet.title,
+    channel_id: channelId, youtube_channel_id: me.sub, youtube_title: me.email ?? "Google hesabı",
     refresh_token: tok.refresh_token, scopes: tok.scope ?? null, updated_at: new Date().toISOString(),
   });
   if (error) return back(url.origin, `yt=hata&m=${encodeURIComponent(error.message)}`);
-  return back(url.origin, `yt=ok&k=${encodeURIComponent(yt.snippet.title)}`);
+  return back(url.origin, `yt=ok&k=${encodeURIComponent(me.email ?? "")}`);
 }

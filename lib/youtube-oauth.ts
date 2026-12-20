@@ -2,13 +2,13 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /**
- * YouTube kanal bağlama (OAuth 2.0, çevrimdışı erişim). Env: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET.
- * Kapsam: yükleme + kendi kanalını okuma. Yenileme anahtarı youtube_accounts'a yazılır, yalnızca sunucu ve işçi okur.
+ * Google Drive bağlama (OAuth 2.0, çevrimdışı erişim). Env: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET.
+ * YouTube'a otomatik yükleme yok: hazır videolar kanalın Drive klasörüne konur, kullanıcı elle yükler.
+ * Yenileme anahtarı youtube_accounts tablosuna yazılır (tarihsel ad), yalnızca sunucu ve işçi okur.
  */
 export const YT_SCOPES = [
-  "https://www.googleapis.com/auth/youtube.upload",
-  "https://www.googleapis.com/auth/youtube.readonly",
-  "https://www.googleapis.com/auth/drive.file",   // denetim öncesi: uzun videolar Drive klasörüne
+  "openid", "email",
+  "https://www.googleapis.com/auth/drive.file",   // yalnızca uygulamanın kendi koyduğu dosyalar (hassas olmayan kapsam)
 ];
 
 export function oauthConfigured(): boolean {

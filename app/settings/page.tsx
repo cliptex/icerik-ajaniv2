@@ -45,8 +45,8 @@ export default function Settings() {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     if (!q.get("yt")) return;
-    if (q.get("yt") === "ok") toast(`YouTube bağlandı: ${q.get("k") ?? ""}`);
-    else toast(`YouTube bağlanamadı: ${q.get("m") ?? ""}`, true);
+    if (q.get("yt") === "ok") toast(`Drive bağlandı: ${q.get("k") ?? ""}`);
+    else toast(`Drive bağlanamadı: ${q.get("m") ?? ""}`, true);
     window.history.replaceState(null, "", "/settings");
   }, [toast]);
 
@@ -172,7 +172,7 @@ function FormatChannelCard({ c, save, yt, onChanged }: { c: Channel; save: (c: C
   const s = (c.settings ?? {}) as Record<string, unknown>;
   const ambient = s.format === "ambient";
   const unlink = async () => {
-    if (!confirm(`${c.name} kanalının YouTube bağlantısı kaldırılsın mı?`)) return;
+    if (!confirm(`${c.name} kanalının Drive bağlantısı kaldırılsın mı?`)) return;
     try { await api(`/api/youtube/${c.id}`, { method: "DELETE" }); toast("Bağlantı kaldırıldı"); await onChanged(); }
     catch (e) { toast((e as Error).message, true); }
   };
@@ -192,11 +192,11 @@ function FormatChannelCard({ c, save, yt, onChanged }: { c: Channel; save: (c: C
 
       <div className="row wrap">
         {yt ? <>
-          <span className="pill ok grow">YouTube: {yt.youtube_title}</span>
+          <span className="pill ok grow">Drive: {yt.youtube_title}</span>
           <button className="btn sm ghost" onClick={unlink}>Kaldır</button>
-        </> : <a className="btn sm primary" href={`/api/youtube/connect?channel_id=${c.id}`}>YouTube bağla</a>}
+        </> : <a className="btn sm primary" href={`/api/youtube/connect?channel_id=${c.id}`}>Google Drive bağla</a>}
       </div>
-      {ambient && !yt && <div className="xs muted">Uzun videolar saatlerce sürer ve GB'larca tutar; bağlantı olmadan üretilmez.</div>}
+      {ambient && !yt && <div className="xs muted">Uzun videolar GB'larca tutar; Drive'a konur (ücretsiz 15 GB). Bağlantı olmadan uzun video üretilmez, shortlar yine gelir.</div>}
 
       <div className="row">
         {ambient && <label className="field grow">Günde uzun video
@@ -208,13 +208,6 @@ function FormatChannelCard({ c, save, yt, onChanged }: { c: Channel; save: (c: C
             onBlur={(e) => save(c, { settings: ambient ? { shorts_per_long: Number(e.target.value) } : { daily_shorts: Number(e.target.value) } })} />
         </label>
       </div>
-      <label className="field">YouTube'a gidiş (otomatik yükleme açıldığında)
-        <select defaultValue={String(s.publish_mode ?? "private")} onChange={(e) => save(c, { settings: { publish_mode: e.target.value } })}>
-          <option value="private">Özel yükle, ben kontrol edip açarım</option>
-          <option value="schedule">Önerilen saatte kendiliğinden yayınlansın</option>
-          <option value="public">Hemen herkese açık</option>
-        </select>
-      </label>
       <label className="field">Kanal talimatı
         <textarea rows={4} defaultValue={String(s.guidance ?? "")} placeholder="Planlayıcı ajan buna göre üretir"
           onBlur={(e) => e.target.value !== String(s.guidance ?? "") && save(c, { settings: { guidance: e.target.value } })} />

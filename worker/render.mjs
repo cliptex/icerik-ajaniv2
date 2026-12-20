@@ -960,11 +960,12 @@ async function loopSegment(clip, { w, h, maxLen = 40, grade = "", dir, name = "s
   const F = 2;
   const L = Math.max(8, Math.min(maxLen, dur - 0.5));
   const out = path.join(dir, `${name}.mp4`);
-  const fit = `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},fps=30,format=yuv420p${grade ? "," + grade : ""}`;
+  const fit = `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},fps=24,format=yuv420p${grade ? "," + grade : ""}`;
   const fc = `[0:v]${fit},split=2[a][b];[a]trim=${F}:${L},setpts=PTS-STARTPTS[main];[b]trim=0:${F},setpts=PTS-STARTPTS[head];` +
     `[main][head]xfade=transition=fade:duration=${F}:offset=${(L - 2 * F).toFixed(2)}[v]`;
-  await ffmpeg(["-i", clip, "-filter_complex", fc, "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27",
-    "-g", "60", "-pix_fmt", "yuv420p", out], dir);
+  await ffmpeg(["-i", clip, "-filter_complex", fc, "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "slow", "-crf", "28",
+    // Kesit bir kez kodlanıp saatlerce tekrarlanır: yavaş ön ayar ucuz, bit hızı tavanı Drive'da yer kazandırır (~1 GB/saat altı)
+    "-maxrate", "2200k", "-bufsize", "4400k", "-g", "48", "-pix_fmt", "yuv420p", out], dir);
   return out;
 }
 
@@ -1103,77 +1104,6 @@ async function ytAccount(channelId) {
   return data;
 }
 
-async function ytUpload(acc, file, meta) {
-  let token = await accessToken(acc.refresh_token);
-  const size = (await stat(file)).size;
-  const init = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8",
-      "X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": String(size) },
-    body: JSON.stringify(meta),
-  });
-  if (!init.ok) throw new Error(`YouTube başlatma ${init.status}: ${(await init.text()).slice(0, 400)}`);
-  const url = init.headers.get("location");
-  const CHUNK = 64 * 1024 * 1024;
-  const fh = await fsOpen(file, "r");
-  let tokenAt = Date.now();
-  try {
-    let off = 0;
-    while (off < size) {
-      const len = Math.min(CHUNK, size - off);
-      const buf = Buffer.alloc(len);
-      await fh.read(buf, 0, len, off);
-      if (Date.now() - tokenAt > 40 * 60e3) { token = await accessToken(acc.refresh_token); tokenAt = Date.now(); }
-      let res;
-      for (let attempt = 0; attempt < 5; attempt++) {
-        try {
-          res = await fetch(url, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Length": String(len),
-            "Content-Range": `bytes ${off}-${off + len - 1}/${size}` }, body: buf });
-          if (res.status < 500) break;
-        } catch (e) { log("yükleme parçası tekrar", e.message); }
-        await sleep(5000 * (attempt + 1));
-      }
-      if (!res) throw new Error("YouTube parçası gönderilemedi");
-      if (res.status === 308) {
-        const range = res.headers.get("range");
-        off = range ? Number(range.split("-")[1]) + 1 : off + len;
-        if (off % (CHUNK * 8) < CHUNK) log(`YouTube yükleme %${Math.round((off / size) * 100)}`);
-        continue;
-      }
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok || !j.id) throw new Error(`YouTube yükleme ${res.status}: ${JSON.stringify(j).slice(0, 400)}`);
-      return j.id;
-    }
-    throw new Error("YouTube yükleme bitmeden dosya sona erdi");
-  } finally { await fh.close(); }
-}
-
-async function ytThumb(acc, videoId, file) {
-  const token = await accessToken(acc.refresh_token);
-  const r = await fetch(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${videoId}`, {
-    method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/jpeg" }, body: await readFile(file),
-  });
-  if (!r.ok) log("kapak yüklenemedi (kanalın telefonla doğrulanması gerekir):", r.status);
-}
-
-function ytMeta(prod, settings, { title, description, tags, publishAt, extraDesc = "" }) {
-  const mode = settings?.publish_mode === "schedule" ? "schedule" : settings?.publish_mode === "public" ? "public" : "private";
-  const future = mode === "schedule" && publishAt && new Date(publishAt) > new Date(Date.now() + 15 * 60e3);
-  return {
-    snippet: {
-      title: String(title).slice(0, 100), description: `${description || ""}${extraDesc}`.slice(0, 4900),
-      tags: (tags || []).slice(0, 30), categoryId: String(settings?.youtube_category_id || "22"),
-      defaultLanguage: settings?.language || "en", defaultAudioLanguage: settings?.language || "en",
-    },
-    status: {
-      privacyStatus: mode === "public" ? "public" : "private",
-      ...(future ? { publishAt: new Date(publishAt).toISOString() } : {}),
-      selfDeclaredMadeForKids: false,
-      containsSyntheticMedia: false,
-    },
-  };
-}
-
 // Google Drive'a parçalı yükleme (drive.file kapsamı: yalnızca uygulamanın kendi oluşturduğu dosyalar).
 // YouTube API denetimi geçilene kadar uzun ambiyans videoları buraya konur; kullanıcı Drive'dan YouTube'a elle yükler.
 async function driveFolder(token, name) {
@@ -1199,7 +1129,8 @@ async function driveUpload(acc, file, name, folderName, mime = "video/mp4") {
   });
   if (!init.ok) {
     const t = await init.text();
-    if (init.status === 403 && /insufficient|scope/i.test(t)) throw new Error("Drive izni yok: kanalda YouTube bağlantısını kaldırıp yeniden bağla (yeni izin listesinde Drive var)");
+    if (init.status === 403 && /storageQuotaExceeded|quota/i.test(t)) throw new Error("storageQuotaExceeded: Drive dolu (15 GB). Yüklediğin videoları Üretim sayfasında \"Yüklendi\" işaretle, Drive'dan silinsin");
+    if (init.status === 403 && /insufficient|scope/i.test(t)) throw new Error("Drive izni yok: kanalda Drive bağlantısını kaldırıp yeniden bağla");
     throw new Error(`Drive başlatma ${init.status}: ${t.slice(0, 300)}`);
   }
   const url = init.headers.get("location");
@@ -1241,8 +1172,8 @@ async function must(q, what) {
   if (error) throw new Error(`${what}: ${error.message}`);
 }
 
-// YouTube API projesi denetimden geçmeden otomatik yükleme yapılmaz: denetimsiz projeden yüklenen video kalıcı "özel" kilitlenir.
-const YT_AUTO = process.env.YOUTUBE_UPLOAD_ENABLED === "true";
+// YouTube'a otomatik yükleme yok (kullanıcı kararı). Uzun ambiyans videoları kanalın Google Drive klasörüne,
+// shortlar Supabase deposuna konur; kullanıcı Üretim sayfasından indirip YouTube'a elle yükler.
 const safeName = (t) => String(t || "video").replace(/[^\p{L}\p{N} ._-]+/gu, "").trim().slice(0, 90) || "video";
 
 async function processProduction(prod) {
@@ -1251,27 +1182,21 @@ async function processProduction(prod) {
   const alive = setInterval(() => { sb.from("productions").update({ status: "rendering" }).eq("id", prod.id).then(() => {}, () => {}); }, 5 * 60e3);
   log(`üretim ${prod.id} (${prod.kind}) başladı: ${prod.title}`);
   try {
-    const { data: ch } = await sb.from("channels").select("name, settings").eq("id", prod.channel_id).single();
-    const settings = ch?.settings || {};
+    const { data: ch } = await sb.from("channels").select("name").eq("id", prod.channel_id).single();
     const folderName = `Icerik Ajani - ${ch?.name || "kanal"}`;
-    const acc = await ytAccount(prod.channel_id);
-    if (prod.kind === "ambient" && !acc) throw new Error("Bu kanala Google/YouTube hesabı bağlı değil (Ayarlar → YouTube bağla); uzun videolar Drive'a ya da YouTube'a konur");
 
     if (prod.kind === "text_short") {
       const { final, thumb, total } = await renderTextShort(prod, dir);
       const base = `productions/${prod.id}`;
-      let youtubeId = null;
-      if (acc && YT_AUTO) {
-        youtubeId = await ytUpload(acc, final, ytMeta(prod, settings, { ...prod.seo, title: prod.seo?.title || prod.title, publishAt: prod.publish_at }));
-        log(`YouTube'a yüklendi: ${youtubeId}`);
-      }
       await upload(`${base}/video.mp4`, final, "video/mp4");
       await upload(`${base}/thumb.jpg`, thumb, "image/jpeg");
-      await must(sb.from("productions").update({ status: youtubeId ? "uploaded" : "rendered", youtube_id: youtubeId, duration_sec: Math.round(total),
+      await must(sb.from("productions").update({ status: "rendered", duration_sec: Math.round(total),
         video_path: `${base}/video.mp4`, thumb_path: `${base}/thumb.jpg`, error: null }).eq("id", prod.id), "üretim kaydı");
       return;
     }
 
+    const acc = await ytAccount(prod.channel_id);
+    if (!acc) throw new Error("Bu kanala Google Drive bağlı değil (Ayarlar → Drive bağla); uzun videolar GB'larca tuttuğu için Drive'a konur");
     // Yalnızca kaydı açılmış türev short kadar kesit kurgula
     const { data: kids } = await sb.from("productions").select("*").eq("parent_id", prod.id).order("created_at");
     prod.plan = { ...(prod.plan || {}), shorts: (prod.plan?.shorts || []).slice(0, kids?.length ?? 0) };
@@ -1279,40 +1204,27 @@ async function processProduction(prod) {
     const creditTxt = credits.length ? `\n\nSounds: ${credits.join("; ")}` : "";
     const base = `productions/${prod.id}`;
     await upload(`${base}/thumb.jpg`, thumb, "image/jpeg");
-    let ytId = null, drive = null;
-    if (YT_AUTO) {
-      ytId = await ytUpload(acc, final, ytMeta(prod, settings, { ...prod.seo, title: prod.seo?.title || prod.title, publishAt: prod.publish_at, extraDesc: creditTxt }));
-      await ytThumb(acc, ytId, thumb);
-      log(`ambiyans YouTube'a yüklendi: ${ytId}`);
-    } else {
-      drive = await driveUpload(acc, final, `${safeName(prod.seo?.title || prod.title)}.mp4`, folderName);
-      log(`ambiyans Drive'a kondu: ${drive.id}`);
-    }
+    const drive = await driveUpload(acc, final, `${safeName(prod.seo?.title || prod.title)}.mp4`, folderName);
+    log(`ambiyans Drive'a kondu: ${drive.id}`);
     // Açıklamaya ses kaynakları eklenir (CC0 olsa da kaynak göstermek iyi)
     const seo = creditTxt ? { ...prod.seo, description: `${prod.seo?.description || ""}${creditTxt}` } : prod.seo;
-    await must(sb.from("productions").update({ status: ytId ? "uploaded" : "rendered", youtube_id: ytId, drive_file_id: drive?.id ?? null,
-      drive_link: drive?.link ?? null, thumb_path: `${base}/thumb.jpg`, seo, duration_sec: total, error: null }).eq("id", prod.id), "üretim kaydı");
+    await must(sb.from("productions").update({ status: "rendered", drive_file_id: drive.id, drive_link: drive.link,
+      thumb_path: `${base}/thumb.jpg`, seo, duration_sec: total, error: null }).eq("id", prod.id), "üretim kaydı");
 
     for (const [i, s] of shorts.entries()) {
       const kid = kids?.[i];
       if (!kid) continue;
       try {
-        if (ytId) {
-          const sid = await ytUpload(acc, s.file, ytMeta(kid, settings, { ...kid.seo, title: kid.seo?.title || kid.title, publishAt: kid.publish_at,
-            extraDesc: `\n\nFull ${prod.plan?.hours || ""}h version: https://youtu.be/${ytId}` }));
-          await must(sb.from("productions").update({ status: "uploaded", youtube_id: sid, duration_sec: Math.round(s.len), error: null }).eq("id", kid.id), "short kaydı");
-        } else {
-          const kb = `productions/${kid.id}`;
-          await upload(`${kb}/video.mp4`, s.file, "video/mp4");
-          await must(sb.from("productions").update({ status: "rendered", video_path: `${kb}/video.mp4`, duration_sec: Math.round(s.len), error: null }).eq("id", kid.id), "short kaydı");
-        }
+        const kb = `productions/${kid.id}`;
+        await upload(`${kb}/video.mp4`, s.file, "video/mp4");
+        await must(sb.from("productions").update({ status: "rendered", video_path: `${kb}/video.mp4`, duration_sec: Math.round(s.len), error: null }).eq("id", kid.id), "short kaydı");
       } catch (e) {
         await sb.from("productions").update({ status: "failed", error: e.message.slice(0, 2000) }).eq("id", kid.id); // best-effort: ana video yine de hazır
       }
     }
   } catch (e) {
     log(`üretim ${prod.id} HATA`, e.message);
-    const permanent = /bağlı değil|stok görüntü bulunamadı|yazı satırı yok|Drive izni yok/.test(e.message);
+    const permanent = /bağlı değil|stok görüntü bulunamadı|yazı satırı yok|Drive izni yok|storageQuotaExceeded/.test(e.message);
     await sb.from("productions").update({
       status: permanent || prod.attempts >= 3 ? "failed" : "queued", error: e.message.slice(0, 4000),
     }).eq("id", prod.id);

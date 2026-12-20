@@ -22,7 +22,7 @@ const TABS: { key: TabKey; label: string }[] = [
 ];
 const KIND_TR: Record<string, string> = { ambient: "Uzun ambiyans", ambient_short: "Ambiyans short", text_short: "Yazılı short" };
 const STATUS_TR: Record<string, string> = {
-  queued: "Sırada", rendering: "Hazırlanıyor", rendered: "Hazır (indir)", uploaded: "YouTube'da", failed: "Hata",
+  queued: "Sırada", rendering: "Hazırlanıyor", rendered: "Hazır (yükle)", uploaded: "YouTube'da", failed: "Hata",
 };
 
 const when = (iso: string | null) =>
@@ -70,7 +70,7 @@ function Inner() {
     <>
       <h1>Üretim</h1>
       <p className="small muted" style={{ margin: "4px 0 16px" }}>
-        Sessiz kanallar: uzun ambiyans videoları, onlardan kesilen shortlar ve yazılı shortlar. YouTube bağlıysa planlanan saatte kendiliğinden yüklenir.
+        Sessiz kanallar: uzun ambiyans videoları (Drive'da), onlardan kesilen shortlar ve yazılı shortlar. İndir, YouTube'a yükle, “Yüklendi” de: dosyalar silinir, yer açılır.
       </p>
 
       <div className="chips" role="tablist" aria-label="Kanal">

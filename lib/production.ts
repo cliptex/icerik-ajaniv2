@@ -77,7 +77,7 @@ async function recentTitles(channelId: string, kind: string, limit = 60): Promis
 export async function stepAmbientPlan(channelId: string, forDate: string, count: number) {
   const channel = await getChannel(channelId);
   const s = st(channel);
-  const pattern = (Array.isArray(s.hours_pattern) ? s.hours_pattern : [3, 8, 3, 10, 3, 8]) as number[];
+  const pattern = (Array.isArray(s.hours_pattern) ? s.hours_pattern : [3, 2, 3, 4, 2, 3]) as number[];
   const { count: made } = await db().from("productions").select("id", { count: "exact", head: true })
     .eq("channel_id", channelId).eq("kind", "ambient");
   const slots = Array.from({ length: count }, (_, i) => pattern[((made ?? 0) + i) % pattern.length]);
