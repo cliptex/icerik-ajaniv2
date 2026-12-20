@@ -31,6 +31,9 @@ BASE_LEXICON = {
     "FBI": "ef bi ay", "CIA": "si ay ey", "BBC": "bi bi si", "CNN": "si en en", "NASA": "nasa", "NATO": "nato",
     "AI": "yapay zekâ", "CEO": "si i o", "GPS": "ci pi es", "USB": "yu es bi", "DNA": "de en a", "PC": "pi si",
     "TV": "televizyon", "TL": "lira", "VS": "karşı", "vs.": "karşı",
+    # ülke ve birlikler (ekler ünlü uyumuyla düzeltilir: ABD'nin → Amerika'nın)
+    "ABD": "Amerika", "A.B.D.": "Amerika", "BM": "Birleşmiş Milletler",
+"SSCB": "Sovyetler Birliği", "BAE": "Birleşik Arap Emirlikleri", "KKTC": "Kıbrıs",
     # kelime gibi okunan Türkçe kısaltmalar
     "MİT": "mit", "YÖK": "yök", "TÜİK": "tüik", "TOKİ": "toki", "ODTÜ": "odtü", "TÜBİTAK": "tübitak",
     "ASELSAN": "aselsan", "HAVELSAN": "havelsan", "ROKETSAN": "roketsan", "BOTAŞ": "botaş", "TEKNOFEST": "teknofest",
@@ -50,8 +53,23 @@ UPPER = "A-ZÇĞİÖŞÜ"
 SUFFIX = r"(?:['’]([a-zçğıöşü]+))?"
 
 
+_FRONT, _BACK = "eiöü", "aıou"
+
+
+def _harmonize(spoken: str, suffix: str) -> str:
+    """Ek, okunan kelimenin son ünlüsüne uysun: ABD'de (a-be-de) → Amerika + da, ABD'nin → Amerika + nın. "-ki" değişmez."""
+    vowels = [ch for ch in spoken.lower() if ch in _FRONT + _BACK]
+    if not vowels:
+        return suffix
+    back = vowels[-1] in _BACK
+    keep_ki = suffix.endswith("ki")
+    body = suffix[:-2] if keep_ki else suffix
+    table = str.maketrans(_FRONT, _BACK) if back else str.maketrans(_BACK, _FRONT)
+    return body.translate(table) + ("ki" if keep_ki else "")
+
+
 def _join(spoken: str, suffix: str | None) -> str:
-    return spoken + (suffix or "")
+    return spoken + (_harmonize(spoken, suffix) if suffix else "")
 
 
 def apply_lexicon(text: str, lex: dict | None = None) -> str:
