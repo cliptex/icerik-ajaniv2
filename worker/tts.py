@@ -55,7 +55,7 @@ NUMBA_CACHE = os.environ.get("NUMBA_CACHE_DIR") or os.path.join(
 os.environ["NUMBA_CACHE_DIR"] = NUMBA_CACHE
 
 from tr_numbers import normalize_tr  # noqa: E402
-from tr_lexicon import apply_lexicon, spell_acronyms  # noqa: E402
+from tr_lexicon import apply_lexicon, prepare_for_tts, spell_acronyms  # noqa: E402,F401
 import torch  # noqa: E402
 
 # Dizüstünde ses üretimi tüm çekirdekleri saatlerce %100 kullanınca makine ısınıp aniden kapanıyordu
@@ -306,7 +306,7 @@ def main():
     for job in jobs:
         # rakamları okunuşa çevir (model "2026", "%15", "9." okuyamıyor)
         # önce yabancı isim/kısaltma okunuşları (IMDb → ay em di bi), sonra sayılar, en son kalan kısaltmalar harf harf
-        chunks = split_text(spell_acronyms(normalize_tr(apply_lexicon(job["text"], job.get("lex")))))
+        chunks = split_text(prepare_for_tts(job["text"], job.get("lex"), normalize_tr, spell_acronyms))
         if not chunks:
             continue
         t1 = time.time()
@@ -357,7 +357,7 @@ def clean_existing(jobs_path: str, out_dir: str):
         x, sr = sf_.read(job["audio"], dtype="float32", always_2d=False)
         if x.ndim > 1:
             x = x.mean(axis=1)
-        text = spell_acronyms(normalize_tr(apply_lexicon(job["text"], job.get("lex"))))
+        text = prepare_for_tts(job["text"], job.get("lex"), normalize_tr, spell_acronyms)
         y, sim = asr_clean(torch.from_numpy(x).unsqueeze(0), sr, text)
         y = compress_gaps(y, sr)
         sf_.write(os.path.join(out_dir, f"{job['id']}.wav"), y.squeeze(0).numpy(), sr, subtype="PCM_16")

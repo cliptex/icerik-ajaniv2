@@ -90,3 +90,42 @@ if __name__ == "__main__":
     for s in ["TBMM'de bütçe görüşüldü.", "IMDb'nin listesinde Netflix'in dizisi var.", "AİHM ve ABD açıklama yaptı.",
               "NATO ve UEFA toplantısı", "G20 zirvesi", "THY'nin uçağı", "VAR incelemesi", "ASELSAN'ın yeni sistemi"]:
         print(spell_acronyms(apply_lexicon(s)))
+
+
+# ───────────── Dini kısaltmalar ve şapkalı harfler (v2) ─────────────
+# Altyazıda "(s.a.v.)" kalır; seslendirmede açık okunur.
+_RELIGIOUS = [
+    (r"ﷺ", "sallallahu aleyhi vesellem"),
+    (r"\(\s*a\.?\s*s\.?\s*m\.?\s*\)", "aleyhissalatu vesselam"),
+    (r"\(\s*s\.?\s*a\.?\s*[vs]\.?\s*\)", "sallallahu aleyhi vesellem"),
+    (r"(?<![\w.])s\.\s*a\.\s*[vs]\.?(?![\w])", "sallallahu aleyhi vesellem"),
+    (r"\(\s*a\.?\s*s\.?\s*\)", "aleyhisselam"),
+    (r"(?<![\w.])a\.\s*s\.(?![\w])", "aleyhisselam"),
+    (r"\(\s*r\.?\s*a\.?\s*\)", "radıyallahu anh"),
+    (r"\(\s*c\.?\s*c\.?\s*\)", "celle celalühü"),
+    (r"\(\s*k\.?\s*s\.?\s*\)", "kuddise sırruh"),
+    (r"(?<![\w])Hz\.\s*", "Hazreti "),
+    (r"(?<![\w])hz\.\s*", "hazreti "),
+]
+
+
+def expand_religious(text: str) -> str:
+    """(s.a.v.) → sallallahu aleyhi vesellem, (a.s.) → aleyhisselam, Hz. → Hazreti …"""
+    for pat, rep in _RELIGIOUS:
+        text = re.sub(pat, rep, text, flags=re.IGNORECASE if "Hz" not in pat and "hz" not in pat else 0)
+    return text
+
+
+_PLAIN = str.maketrans({"â": "a", "î": "i", "û": "u", "Â": "A", "Î": "İ", "Û": "U"})
+
+
+def plain_marks(text: str) -> str:
+    """Şapkalı harfleri düz harfe çevirir ve kelime içi kesme işaretini kaldırır (Kur'ân → Kuran, i'tilâf → itilaf).
+    Model şapkalı harfleri ve kelime ortasındaki kesmeyi tanımadığı için yanlış okuyordu. En sonda uygulanır."""
+    text = text.translate(_PLAIN)
+    return re.sub(r"(?<=\w)['’](?=\w)", "", text)
+
+
+def prepare_for_tts(text: str, lex: dict | None, normalize, spell) -> str:
+    """Seslendirme metninin tek giriş noktası (tts ve ses temizleme aynı metni kullanır)."""
+    return plain_marks(spell(normalize(apply_lexicon(expand_religious(text), lex))))
