@@ -2,9 +2,9 @@ name: worker
 
 # Kuyruktaki işleri yapar: seslendirme (senin sesinden klon) → video render → (izin varsa) YouTube yükleme.
 # Panelden iş eklenince GITHUB_DISPATCH_TOKEN varsa hemen, yoksa 30 dk'da bir çalışır.
+# v2: zamanlama kapalı — otomatik pilotu Supabase pg_cron, işleri Kaggle işçileri yürütür.
+# (GitHub'da secret yok; zamanlı çalışınca her seferinde "Run failed" e-postası geliyordu.) Yalnızca elle çalıştırılabilir.
 on:
-  schedule:
-    - cron: "*/30 * * * *"
   workflow_dispatch:
 
 concurrency:

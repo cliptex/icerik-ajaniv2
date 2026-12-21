@@ -2,9 +2,9 @@ name: autopilot
 
 # Otomatik pilotu 30 dk'da bir ilerletir: araştır → editör → doğrula → senaryo → shorts → SEO → risk → hazır
 # Gerekli secret: CRON_SECRET (Vercel'deki ile aynı)
+# v2: zamanlama kapalı — otomatik pilotu Supabase pg_cron, işleri Kaggle işçileri yürütür.
+# (GitHub'da secret yok; zamanlı çalışınca her seferinde "Run failed" e-postası geliyordu.) Yalnızca elle çalıştırılabilir.
 on:
-  schedule:
-    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 concurrency:
