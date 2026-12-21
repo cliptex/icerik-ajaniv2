@@ -23,6 +23,9 @@ export async function GET(req: Request) {
   if (!tok.access_token) return back(url.origin, `yt=hata&m=${encodeURIComponent(tok.error_description || "token")}`);
   if (!tok.refresh_token) return back(url.origin, "yt=hata&m=" + encodeURIComponent("Yenileme anahtarı gelmedi; myaccount.google.com/permissions'tan uygulama iznini kaldırıp tekrar bağla"));
 
+  // İzin ekranında Drive kutusu işaretlenmezse token gelir ama dosya yüklenemez: hemen söyle
+  if (!tok.scope?.includes("drive.file")) return back(url.origin, "yt=hata&m=" + encodeURIComponent("Drive izni verilmedi. Tekrar bağla ve izin ekranındaki Drive kutusunu işaretle"));
+
   const me = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
     headers: { Authorization: `Bearer ${tok.access_token}` },
   }).then((r) => r.json()) as { sub?: string; email?: string };
