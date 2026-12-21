@@ -1044,7 +1044,15 @@ async function renderAmbient(prod, dir) {
 const TEXT_FONT = "Crimson Text";
 const FONT_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), "fonts");
 
-function textAss(lines, spans, total, { accent = "&H0050B4E6" } = {}) {
+// Düzenler: her short farklı görünsün (seri üretim izi bırakmasın)
+const TEXT_LAYOUTS = {
+  center: { y: 930, style: "T" },
+  card:   { y: 900, style: "K" },     // yarı saydam koyu kart üstünde
+  upper:  { y: 640, style: "T" },
+  lower:  { y: 1180, style: "T" },
+};
+function textAss(lines, spans, total, { accent = "&H0050B4E6", layout = "center", font = TEXT_FONT } = {}) {
+  const L = TEXT_LAYOUTS[layout] || TEXT_LAYOUTS.center;
   const wrap = (t, n) => {
     const out = []; let cur = "";
     for (const w of String(t).split(/\s+/)) {
@@ -1066,7 +1074,7 @@ function textAss(lines, spans, total, { accent = "&H0050B4E6" } = {}) {
     const last = i === lines.length - 1;
     const end = last ? total : en;
     const fadeOut = last ? 600 : 450;
-    ev.push(`Dialogue: 0,${assTime(st)},${assTime(end)},T,,0,0,0,,{\\an5\\pos(540,930)\\fs${size}${author ? "\\i1\\c&H00B4C8D2&" : ""}\\fad(450,${fadeOut})\\t(0,${Math.round((end - st) * 1000)},\\fscx103\\fscy103)}${body}`);
+    ev.push(`Dialogue: 0,${assTime(st)},${assTime(end)},${L.style},,0,0,0,,{\\an5\\pos(540,${L.y})\\fs${size}${author ? "\\i1\\c&H00B4C8D2&" : ""}\\fad(450,${fadeOut})\\t(0,${Math.round((end - st) * 1000)},\\fscx103\\fscy103)}${body}`);
   });
   return `[Script Info]
 ScriptType: v4.00+
@@ -1076,7 +1084,8 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: T,${TEXT_FONT},96,&H00F4F1EC,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0.5,0,1,0,3,5,90,90,0,1
+Style: T,${font},96,&H00F4F1EC,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0.5,0,1,0,3,5,90,90,0,1
+Style: K,${font},96,&H00F4F1EC,&H000000FF,&H8C101418,&H00000000,-1,0,0,0,100,100,0.5,0,3,26,0,5,90,90,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -1111,7 +1120,13 @@ async function renderTextShort(prod, dir) {
   }
   if (!bg) throw new Error("arka plan videosu bulunamadı (stok servisi yanıt vermedi), tekrar denenecek");
   const assFile = path.join(dir, "t.ass");
-  await writeFile(assFile, textAss(lines, spans, total));
+  // Görünüm çeşitliliği: düzen, vurgu rengi, yazı tipi, hız tohumdan seçilir
+  const seedN = [...String(prod.id || "")].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const pick = (arr, k) => arr[(seedN >>> k) % arr.length];
+  const layout = plan.layout || pick(["center", "card", "upper", "lower", "center"], 1);
+  const accent = pick(["&H0050B4E6", "&H0066D9FF", "&H00B48CFF", "&H0080E0A0"], 5);
+  const font = pick(["Crimson Text", "Crimson Text", "Anton"], 9);
+  await writeFile(assFile, textAss(lines, spans, total, { layout, accent, font }));
   // Yazı tipi işin klasörüne kopyalanır: ffmpeg cwd=dir ile çalışır, fontsdir göreli verilir
   await run("cp", ["-r", FONT_DIR, path.join(dir, "fonts")]).catch(() => {});
   const { wav } = await buildBed(plan.audio || { layers: [{ type: "pad", level: 0.6, mood: "calm" }] }, total + 2, dir, Number(plan.seed) || 1);
@@ -1148,7 +1163,13 @@ async function renderBlocky(prod, dir) {
   await ensureBpy();
   const W = 720, H = 1280;          // 720p çizilir, 1080p'ye Lanczos ile büyütülür (CPU süresi yarıya iner)
   const spec = { format: plan.format || "time_levels", subject: plan.subject || "tower", labels: (plan.labels || []).slice(0, 3),
-    palette: plan.palette || "sunny", seed: Number(plan.seed) || 1, w: W, h: H, light: "FLAT", fps: 30, seconds_per_part: 4.2 };
+    palette: plan.palette || "sunny", seed: Number(plan.seed) || 1, w: W, h: H, light: "FLAT", fps: 30,
+    // süre her videoda biraz farklı (aynı kalıp izlenimi vermesin)
+    seconds_per_part: 3.7 + ((Number(plan.seed) || 1) % 11) / 10 };
+  const sv = Number(plan.seed) || 1;
+  const labelY = [230, 300, 360][sv % 3];
+  const labelCols = [["white", "white", "0x3CD6FF"], ["0xFFE066", "0xFFE066", "0xFF5C8A"], ["white", "0xB8F2E6", "0xFFD23F"]][(sv >> 2) % 3];
+  const hookTop = (sv >> 4) % 2 === 1;
   const specFile = path.join(dir, "blocky.json");
   await writeFile(specFile, JSON.stringify(spec));
   const outDir = path.join(dir, "bl");
@@ -1165,14 +1186,14 @@ async function renderBlocky(prod, dir) {
   const esc = (t) => escDraw(String(t).toUpperCase().slice(0, 18));
   const draws = meta.parts.map((p, i) => {
     const last = i === meta.parts.length - 1;
-    const col = last ? "0x3CD6FF" : "white";
+    const col = labelCols[Math.min(i, 2)] || (last ? "0x3CD6FF" : "white");
     // etiket: girişte hafif büyüyüp oturur
     const fs = `150+40*max(0\\,1-(t-${p.start.toFixed(2)})*4)`;
     return `drawtext=fontfile=${anton}:text='${esc(p.label)}':fontsize=${fs}:fontcolor=${col}:borderw=10:bordercolor=black:` +
-      `x=(w-tw)/2:y=250:enable='between(t,${p.start.toFixed(2)},${p.end.toFixed(2)})'`;
+      `x=(w-tw)/2:y=${labelY}:enable='between(t,${p.start.toFixed(2)},${p.end.toFixed(2)})'`;
   });
   const hook = String(plan.hook || "").trim();
-  if (hook) draws.push(`drawtext=fontfile=${anton}:text='${escDraw(hook.slice(0, 28))}':fontsize=64:fontcolor=white:borderw=6:bordercolor=black:x=(w-tw)/2:y=h-360`);
+  if (hook) draws.push(`drawtext=fontfile=${anton}:text='${escDraw(hook.slice(0, 28))}':fontsize=64:fontcolor=white:borderw=6:bordercolor=black:x=(w-tw)/2:y=${hookTop ? labelY + 210 : "h-360"}:enable='between(t,0,${(meta.parts[0]?.end ?? 4).toFixed(2)})'`);
   const handle = String(prod._handle || "").replace(/[^@\w.]/g, "");
   if (handle) draws.push(`drawtext=${DRAWFONT}:text='${handle}':fontsize=34:fontcolor=white@0.85:borderw=3:bordercolor=black@0.5:x=(w-tw)/2:y=h-150`);
   const out = path.join(dir, "blocky.mp4");

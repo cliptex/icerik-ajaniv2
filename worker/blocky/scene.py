@@ -467,6 +467,23 @@ def capy_helps(cp, p, f0, f1):
     piece.hide_render = False; piece.keyframe_insert("hide_render", frame=f0)
     piece.hide_render = True; piece.keyframe_insert("hide_render", frame=(f0 + f1) // 2)
 
+def score_sign(cp, text, f_on, f_off):
+    """Capy jüri: tabela kaldırır (2/10 → 10/10)."""
+    base = cp.matrix_world.translation
+    post = box("sign_post", (0.06, 0.06, 1.0), (base.x, base.y - 0.6, 1.2), "#8B5A3C", bevel=0.01)
+    board = box("sign_board", (1.0, 0.06, 0.6), (base.x, base.y - 0.6, 1.9), "#FFFFFF", bevel=0.03)
+    bpy.ops.object.text_add(location=(base.x, base.y - 0.66, 1.9), rotation=(math.pi / 2, 0, 0))
+    t = C.active_object; t.data.body = text; t.data.align_x = "CENTER"; t.data.align_y = "CENTER"; t.data.size = 0.38
+    t.data.extrude = 0.01
+    t.data.materials.append(mat("sign_txt", hexrgb("#E63946" if text.startswith(("1/", "2/", "3/")) else "#1B1B1B")))
+    for o in (post, board, t):
+        attach(o, cp)
+        o.hide_render = True; o.keyframe_insert("hide_render", frame=0)
+        o.hide_render = False; o.keyframe_insert("hide_render", frame=f_on)
+        o.hide_render = True; o.keyframe_insert("hide_render", frame=f_off)
+        z = o.location.z
+        key(o, "location", f_on, z - 0.8, 2); key(o, "location", f_on + 6, z + 0.1, 2); key(o, "location", f_on + 9, z, 2)
+
 CAM_ANGLES = [((0.4, -11, 4.2), 35), ((-6.5, -9.0, 3.6), 35), ((3.5, -8.0, 1.5), 30), ((0.4, -10.5, 7.5), 32), ((6.0, -8.5, 4.0), 35)]
 
 # ───────── sahne ─────────
@@ -503,7 +520,7 @@ def build(plan, out):
     sun.data.color = hexrgb(light)
 
     ch = bloop((-1.1, 0, 0))
-    cp = capy((3.1, -0.9, 0), 0.8) if plan.get("capy", True) else None
+    cp = capy((2.4, -1.3, 0) if plan.get("format") == "attempts" else (3.1, -0.9, 0), 0.8) if plan.get("capy", True) else None
     if cp: cp.rotation_euler[2] = math.radians(-25)
 
     labels = plan.get("labels") or ["1 SECOND", "1 MINUTE", "1 HOUR"]
@@ -612,6 +629,10 @@ def build(plan, out):
             cam.data.lens = lens * 1.08; cam.data.keyframe_insert("lens", frame=fe - 1)
             event = {"reveal": (done + 4 - 1) / fps}
 
+        if cp and plan.get("format") == "attempts":
+            sc_txt = (plan.get("scores") or ["2/10", "6/10", "10/10"])[min(i, 2)]
+            score_sign(cp, sc_txt, done + 14, fe)
+            event["score"] = (done + 14 - 1) / fps
         parts.append({"label": lab, "start": (f0 - 1) / fps, "end": (fe - 1) / fps,
                       "work": [(build0 - 1) / fps, (build1 - 1) / fps], "pop": (done - 1) / fps,
                       "pieces": [(x - 1) / fps for x in times], "speed": [3.5, 1.6, 1.0][min(i, 2)], "level": level, **event})

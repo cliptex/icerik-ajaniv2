@@ -191,7 +191,7 @@ export async function hasYoutube(channelId: string): Promise<boolean> {
 const BLOCKY_SUBJECTS = ["ice_cream", "cake", "house", "snowman", "burger", "pizza", "christmas_tree", "car", "sandcastle", "tower"] as const;
 const BlockyOut = z.object({
   shorts: z.array(z.object({
-    format: z.enum(["time_levels", "eras"]).catch("time_levels"),
+    format: z.enum(["time_levels", "eras", "attempts"]).catch("time_levels"),
     subject: z.enum(BLOCKY_SUBJECTS).catch("tower"),
     labels: z.array(z.string().min(1).max(16)).min(2).max(4),
     palette: z.enum(["sunny", "candy", "night", "desert", "snow"]).catch("sunny"),
@@ -221,7 +221,7 @@ export async function stepBlockyShorts(channelId: string, forDate: string, count
     channel_id: channelId, kind: "blocky_short", status: "queued", for_date: forDate,
     title: x.seo.title.slice(0, 100),
     publish_at: at(forDate, TEXT_SHORT_HOURS[((already ?? 0) + i) % TEXT_SHORT_HOURS.length]),
-    plan: { format: x.format, subject: x.subject, labels: x.labels.slice(0, 3), palette: x.palette, theme: x.theme, hook: x.hook,
+    plan: { format: x.format, subject: x.subject, scores: x.format === "attempts" ? ["2/10", "6/10", "11/10"] : undefined, labels: x.labels.slice(0, 3), palette: x.palette, theme: x.theme, hook: x.hook,
       seed: Math.floor(Math.random() * 1e9) },
     seo: { ...x.seo, tags: x.seo.tags.slice(0, 12) },
   }));

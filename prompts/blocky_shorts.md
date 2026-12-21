@@ -7,6 +7,7 @@ Today: {{today}}
 ```
 
 ## Task
+Quality over quantity: only 1-2 Shorts per day, each one must feel like a new episode.
 Plan `count` vertical 3D animated YouTube Shorts (10-16 s, no voice) for `for_date`, for kids, teens and families in the
 US, UK, Canada and Europe. The channel's own blocky characters are **Bloop** (a cheerful block guy: yellow head and arms,
 blue body, green legs) and **Capy** (a calm block capybara sidekick). The renderer builds the scenes from your plan.
@@ -16,6 +17,8 @@ blue body, green legs) and **Capy** (a calm block capybara sidekick). The render
   `["1s","10s","1h"]`, `["NOOB","PRO","HACKER"]`, `["$1","$100","$1,000,000"]`.
 - `eras`: the same thing across time. Labels like `["2000","2026","2050"]` or `["1990","2026","3000"]`.
   The first era looks faded/old, the last one futuristic and glowing.
+- `attempts`: Bloop tries to impress Capy, who judges each try with a score sign (2/10, 6/10, 11/10). Labels like
+  `["TRY 1","TRY 2","TRY 3"]` or `["ATTEMPT 1","ATTEMPT 2","FINAL TRY"]`. Hook example: "Capy is a tough judge".
 
 ## Subjects (ONLY these exist in the renderer)
 `ice_cream`, `cake`, `house`, `snowman`, `burger`, `pizza`, `christmas_tree`, `car`, `sandcastle`, `tower`.

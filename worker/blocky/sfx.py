@@ -105,7 +105,7 @@ def fanfare():
 def build(meta, theme="building", seed=1):
     rng = np.random.default_rng(seed)
     total = float(meta["seconds"]) + 0.6
-    buf = music(total, rng) * 0.55
+    buf = music(total, rng, bpm=int(rng.choice([112, 118, 124, 132, 140]))) * 0.55
     for i, p in enumerate(meta["parts"]):
         if i: add(buf, whoosh(rng), p["start"] - 0.15, 0.5)
         w0, w1 = p["work"]
