@@ -102,6 +102,7 @@ export default function Settings() {
             </p>
             <NotifyButton block />
           </section>
+          <StorageCard />
           <SetupChecklist status={status} />
         </div>
 
@@ -161,6 +162,65 @@ export default function Settings() {
   );
 }
 
+
+interface StorageInfo { used_bytes: number; limit_bytes: number; files: number; folders: { folder: string; files: number; bytes: number }[] }
+
+const FOLDER_TR: Record<string, string> = {
+  productions: "Üretimler (video + short)",
+  shorts: "Shortlar",
+  renders: "Kurgular",
+  takes: "Ses çekimleri",
+  "voice-samples": "Ses profili kayıtları",
+};
+
+/** 1 GB altını MB, üstünü GB olarak yazar */
+function fmtSize(b: number) {
+  const mb = b / 1024 / 1024;
+  return mb >= 1024 ? `${(mb / 1024).toLocaleString("tr-TR", { maximumFractionDigits: 2 })} GB` : `${Math.round(mb).toLocaleString("tr-TR")} MB`;
+}
+
+/** Supabase Storage (media) doluluğu: kullanılan / sınır, klasör kırılımı */
+function StorageCard() {
+  const [info, setInfo] = useState<StorageInfo | null>(null);
+  const [err, setErr] = useState("");
+  const load = useCallback(() => api<StorageInfo>("/api/storage").then((r) => { setInfo(r); setErr(""); }).catch((e: Error) => setErr(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+
+  const pct = info && info.limit_bytes > 0 ? Math.min(100, (info.used_bytes / info.limit_bytes) * 100) : 0;
+  const level = pct >= 90 ? "bad" : pct >= 75 ? "warn" : "ok";
+  return (
+    <section className="card">
+      <div className="row">
+        <h2 className="grow">Depo</h2>
+        {info && <span className={`pill ${level}`}>%{Math.round(pct)} dolu</span>}
+        <button className="btn sm ghost" onClick={() => load()}>Yenile</button>
+      </div>
+      {!info && !err && <div className="skeleton" style={{ height: 60, marginTop: 10 }} />}
+      {err && <div className="small err-text" style={{ marginTop: 8 }}>Depo bilgisi okunamadı: {err.slice(0, 160)}</div>}
+      {info && (
+        <div className="stack" style={{ gap: 8, marginTop: 10 }}>
+          <div className="row small">
+            <b className="grow">{fmtSize(info.used_bytes)} / {fmtSize(info.limit_bytes)}</b>
+            <span className="muted">{fmtSize(Math.max(0, info.limit_bytes - info.used_bytes))} boş</span>
+          </div>
+          <div className={`meter ${level === "ok" ? "" : level}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label="Depo doluluğu">
+            <i style={{ width: `${pct}%` }} />
+          </div>
+          {info.folders.map((f) => (
+            <div key={f.folder} className="row xs muted">
+              <span className="grow">{FOLDER_TR[f.folder] ?? f.folder} · {f.files} dosya</span>
+              <span>{fmtSize(f.bytes)}</span>
+            </div>
+          ))}
+          <div className="xs muted">
+            {level === "ok" ? "Yüklendi işaretlediğin videoların dosyaları silinir; işaretsiz hazır shortlar 4 gün sonra kendiliğinden silinir."
+              : "Depo dolmak üzere. Yüklediğin videoları “Yüklendi” olarak işaretle, dosyaları silinsin ve yer açılsın."}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
 
 const FORMAT_TR: Record<string, string> = { ambient: "Sessiz ambiyans (uzun video + short)", text_shorts: "Yazılı shorts", blocky: "3B blok animasyon shorts" };
 
