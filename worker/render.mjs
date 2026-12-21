@@ -1260,6 +1260,11 @@ async function runOnce(runStarted = Date.now()) {
       return;
     }
   }
+  // Eski betikle başlamış Kaggle oturumu: Kaggle kimliği yok → çık (kod 3), panel yeni betikle yeniden başlatır
+  if (ON_KAGGLE && !(process.env.KAGGLE_USERNAME && (process.env.KAGGLE_KEY || process.env.KAGGLE_API_TOKEN))) {
+    log("Kaggle kimliği bu oturumda yok; güncel betikle yeniden başlatılmak için çıkılıyor");
+    process.exit(3);
+  }
   await purgeDriveOnce().catch((e) => log("Drive temizliği başarısız:", e.message));
   while (Date.now() - runStarted < TIME_BUDGET_MS) {
     if (ON_KAGGLE) await pullIfDue();
