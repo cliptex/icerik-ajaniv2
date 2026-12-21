@@ -381,6 +381,92 @@ def decorate(palette, rnd):
         x, y = rnd.uniform(-8, 8), rnd.uniform(2.5, 9)
         box("deco", (rnd.uniform(0.5, 1.2),) * 2 + (rnd.uniform(0.3, 1.2),), (x, y, 0.3), rnd.choice(["#FFE066", "#B4F8C8", "#A0C4FF", "#FFADAD"]), bevel=0.08)
 
+
+# ───────── bölüm türleri: her bölüm farklı bir mini sahne ─────────
+PART_SKIES = {   # bölüm bölüm değişen ortam (gök, zemin): sabah / gündüz / gün batımı / gece neon
+    "dull": ("#B8C0C8", "#9AA5A0"), "day": ("#9FD8FF", "#7ED957"), "sunset": ("#FFB385", "#E9A86B"),
+    "night": ("#1B2A49", "#2E4057"), "neon": ("#2A1B49", "#3A2E57"), "snowday": ("#CFE8FF", "#F4F8FF"), "candy": ("#FFD6E8", "#FFB3C6"),
+}
+
+def set_env(world, ground_mat, sky, ground, f):
+    world.color = hexrgb(sky); world.keyframe_insert("color", frame=f)
+    ground_mat.diffuse_color = (*hexrgb(ground), 1); ground_mat.keyframe_insert("diffuse_color", frame=f)
+
+def tool(ch, kind):
+    """Bloop'un elindeki alet: çekiç / boya fırçası / kepçe."""
+    arm = ch["armR"]
+    loc = arm.matrix_world.translation
+    if kind == "hammer":
+        h = box("t_handle", (0.08, 0.08, 0.6), (loc.x, loc.y - 0.35, loc.z - 1.15), "#8B5A3C", bevel=0.01)
+        hd = box("t_head", (0.3, 0.16, 0.16), (loc.x, loc.y - 0.35, loc.z - 0.85), "#7F8C8D", bevel=0.02)
+        objs = [h, hd]
+    elif kind == "brush":
+        objs = [box("t_handle", (0.07, 0.07, 0.55), (loc.x, loc.y - 0.35, loc.z - 1.15), "#F4A261", bevel=0.01),
+                box("t_tip", (0.14, 0.14, 0.18), (loc.x, loc.y - 0.35, loc.z - 0.82), "#E63946", bevel=0.03)]
+    else:
+        objs = [box("t_handle", (0.07, 0.07, 0.55), (loc.x, loc.y - 0.35, loc.z - 1.15), "#BDC3C7", bevel=0.01),
+                sphere("t_scoop", 0.14, (loc.x, loc.y - 0.35, loc.z - 0.82), "#BDC3C7")]
+    for o in objs: attach(o, arm)
+    return objs
+
+def laptop(ch):
+    b = ch["root"].matrix_world.translation
+    base = box("lap_base", (0.8, 0.5, 0.06), (b.x, b.y - 0.75, 1.55), "#2B2D42", bevel=0.02)
+    scr = box("lap_scr", (0.8, 0.05, 0.5), (b.x, b.y - 0.52, 1.82), "#2B2D42", bevel=0.02)
+    glow = box("lap_glow", (0.7, 0.02, 0.4), (b.x, b.y - 0.55, 1.82), "#3CD6FF", bevel=0.0, emit=4)
+    objs = [base, scr, glow]
+    for o in objs: attach(o, ch["root"])
+    return objs
+
+def typing(ch, f0, f1):
+    for f in range(f0, f1, 3):
+        up = (f // 3) % 2
+        key(ch["armR"], "rotation_euler", f, -1.2 - 0.15 * up, 0); key(ch["armL"], "rotation_euler", f, -1.2 - 0.15 * (1 - up), 0)
+    for o in (ch["armR"], ch["armL"]): key(o, "rotation_euler", f1, 0.0, 0)
+
+def beam_in(p, f0, f1, fe):
+    """Parlak halka büyür, nesne ışınlanıyormuş gibi alttan büyüyerek belirir."""
+    ring = cyl("beam", 1.4, 0.05, (p.location.x, p.location.y, 0.03), "#3CD6FF", emit=6)
+    col = cyl("beam_col", 0.9, 4.0, (p.location.x, p.location.y, 2.0), "#9EF0FF", emit=3)
+    for o, a, b in ((ring, f0, fe), (col, f0 + 4, f1 + 6)):
+        o.hide_render = True; o.keyframe_insert("hide_render", frame=0)
+        o.hide_render = False; o.keyframe_insert("hide_render", frame=a)
+        o.hide_render = True; o.keyframe_insert("hide_render", frame=b)
+    ring.scale = (0.1, 0.1, 1); ring.keyframe_insert("scale", frame=f0)
+    ring.scale = (1.2, 1.2, 1); ring.keyframe_insert("scale", frame=f0 + 10)
+    col.scale = (1, 1, 0.05); col.keyframe_insert("scale", frame=f0 + 4)
+    col.scale = (1, 1, 1); col.keyframe_insert("scale", frame=f0 + 12)
+    for c in p.children:
+        if c.type != "MESH": continue
+        c.hide_render = True; c.keyframe_insert("hide_render", frame=0)
+        c.hide_render = False; c.keyframe_insert("hide_render", frame=f0 + 8)
+        c.hide_render = True; c.keyframe_insert("hide_render", frame=fe)
+    p.scale = (1, 1, 0.01); p.keyframe_insert("scale", frame=f0 + 8)
+    p.scale = (1, 1, 1); p.keyframe_insert("scale", frame=f1)
+
+def throw_lazy(ch, p, f0, f1, fe, rnd):
+    """Tembel versiyon: Bloop esner, nesne tek hamlede fırlatılır gibi gelir (yay çizerek)."""
+    for c in p.children:
+        if c.type != "MESH": continue
+        c.hide_render = True; c.keyframe_insert("hide_render", frame=0)
+        c.hide_render = False; c.keyframe_insert("hide_render", frame=f0 + 6)
+        c.hide_render = True; c.keyframe_insert("hide_render", frame=fe)
+    x, z = p.location.x, p.location.z
+    key(p, "location", f0 + 6, x - 2.0, 0); key(p, "location", f1, x, 0)
+    key(p, "location", f0 + 6, z + 1.5, 2); key(p, "location", (f0 + 6 + f1) // 2, z + 3.0, 2); key(p, "location", f1, z, 2)
+    key(ch["armR"], "rotation_euler", f0, 0.0, 0); key(ch["armR"], "rotation_euler", f0 + 4, -2.4, 0); key(ch["armR"], "rotation_euler", f0 + 9, -0.3, 0)
+    # esneme: başını yana eğip kollarını gerer
+    key(ch["head"], "rotation_euler", f0 + 10, 0.0, 1); key(ch["head"], "rotation_euler", f0 + 16, 0.3, 1); key(ch["head"], "rotation_euler", f1 + 2, 0.0, 1)
+
+def capy_helps(cp, p, f0, f1):
+    """Capy bir parçayı sırtında taşıyıp getirir."""
+    piece = box("capy_crate", (0.5, 0.5, 0.4), (cp.location.x, cp.location.y, 1.05), "#FFCA3A", bevel=0.05)
+    attach(piece, cp)
+    key(cp, "location", f0, cp.location.x, 0); key(cp, "location", (f0 + f1) // 2, cp.location.x - 1.2, 0); key(cp, "location", f1, cp.location.x, 0)
+    piece.hide_render = True; piece.keyframe_insert("hide_render", frame=0)
+    piece.hide_render = False; piece.keyframe_insert("hide_render", frame=f0)
+    piece.hide_render = True; piece.keyframe_insert("hide_render", frame=(f0 + f1) // 2)
+
 CAM_ANGLES = [((0.4, -11, 4.2), 35), ((-6.5, -9.0, 3.6), 35), ((3.5, -8.0, 1.5), 30), ((0.4, -10.5, 7.5), 32), ((6.0, -8.5, 4.0), 35)]
 
 # ───────── sahne ─────────
@@ -431,6 +517,13 @@ def build(plan, out):
     vis(ch["shades"][0], []); vis(ch["shades"][1], [])
     for o in ch["hat"]: vis(o, [])
     angles = rnd.sample(CAM_ANGLES[1:], k=min(n - 1, len(CAM_ANGLES) - 1))
+    # bölüm türleri: ilk her zaman "tembel/acemi", son "hacker/ışınlama" ya da gösterişli usta, ortadakiler usta
+    final_mode = "hacker" if (plan.get("format") == "eras" or rnd.random() < 0.6) else "craft"
+    modes = ["lazy"] + ["craft"] * max(0, n - 2) + [final_mode]
+    base = plan.get("palette", "sunny")
+    mid = {"snow": "snowday", "candy": "candy"}.get(base, "day")
+    env_plan = ["dull"] + [mid] * max(0, n - 2) + [rnd.choice(["sunset", "neon"] if final_mode == "hacker" else ["sunset", mid])]
+    ground_mat = g.data.materials[0]
     bpy.ops.object.camera_add(location=CAM_ANGLES[0][0])
     cam = C.active_object; sc.camera = cam
     target = empty("cam_t", (0.4, 0, 1.6))
@@ -454,15 +547,35 @@ def build(plan, out):
             cam.location = (loc[0] * (1 - dx), loc[1] * (1 - dx), loc[2]); cam.keyframe_insert("location", frame=f)
             cam.data.lens = lens; cam.data.keyframe_insert("lens", frame=f)
 
-        # Bloop yandan koşarak gelir, çalışır
-        walk_in(ch, f0, rnd.choice([-4.5, -3.8]), -1.1)
+        # ortam her bölümde değişir (gök/zemin rengi): ilk bölüm soluk, final gün batımı ya da neon gece
+        env_keys = env_plan[i]
+        set_env(world, ground_mat, *PART_SKIES[env_keys], f0)
+        set_env(world, ground_mat, *PART_SKIES[env_keys], fe - 1)
+
+        mode = modes[i]
+        key(ch["root"], "location", f0, -1.1, 0)
         key(ch["root"], "location", fe - 1, -1.1, 0)      # bölüm sonuna kadar yerinde kalsın (sonraki girişe kaymasın)
         blink(ch, f0 + 20)
         face(ch, "neutral", f0)
         build0 = f0 + 14
         build1 = f0 + int(F * (0.35 if level == 1 else 0.55))
-        work_loop(ch, build0, build1, speed=[3.5, 1.6, 1.0][min(i, 2)])
-        times = assemble(p, build0, build1, fe, rnd, drop=1.2 if level == 1 else 1.8)
+        times = []
+        if mode == "lazy":                     # tembel: fırlatır, nesne yay çizerek gelir
+            throw_lazy(ch, p, f0, build1, fe, rnd)
+            times = [(build1)]
+        elif mode == "hacker":                 # dizüstü bilgisayarla yazar, nesne ışınlanır
+            lap = laptop(ch)
+            for o in lap: vis(o, [(f0, fe)])
+            typing(ch, f0 + 4, build1)
+            beam_in(p, build0, build1, fe)
+            times = [build0 + 8]
+        else:                                  # usta: koşarak gelir, aletle parça parça kurar (Capy yardım edebilir)
+            walk_in(ch, f0, rnd.choice([-4.5, -3.8]), -1.1)
+            t_objs = tool(ch, rnd.choice(["hammer", "brush", "scoop"]))
+            for o in t_objs: vis(o, [(f0, build1 + 2)])
+            work_loop(ch, build0, build1, speed=[3.5, 1.6, 1.0][min(i, 2)])
+            times = assemble(p, build0, build1, fe, rnd, drop=1.8)
+            if cp and rnd.random() < 0.6: capy_helps(cp, p, build0, build1)
         done = build1 + 4
 
         if level == 1:

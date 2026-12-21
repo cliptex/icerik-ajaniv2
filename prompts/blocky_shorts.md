@@ -22,6 +22,12 @@ blue body, green legs) and **Capy** (a calm block capybara sidekick). The render
 Pick what fits the date: `occasions` lists the season (Christmas → christmas_tree, snowman, cake). Never repeat a
 subject+format combination from `recent` in the last 10 Shorts.
 
+## Avoid repetitive content (YouTube "inauthentic/repetitive" policy)
+Every Short must feel like a new episode: never reuse a title pattern from `recent`, rotate formats, subjects, palettes and
+label styles (seconds, money, noob/pro/hacker, years), and write a fresh hook each time. Prefer subjects that were not used
+in the last 6 Shorts. The renderer already makes each part a different mini-scene (lazy throw that fails, crafting with
+a tool, hacker teleport) with different times of day; your titles should promise that story ("the noob one collapsed").
+
 ## Other fields
 - `palette`: `sunny`, `candy`, `night`, `desert` or `snow` (match subject and season).
 - `theme`: sound of the work — `cooking` (food), `building` (house, tower, sandcastle, car, tree, snowman), `water`.
