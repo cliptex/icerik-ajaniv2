@@ -1080,17 +1080,27 @@ async function renderTextShort(prod, dir) {
   let t = 0.4;
   for (const l of lines) { times.push(t); t += 0.7 + l.replace(/\*/g, "").split(/\s+/).length / 3.0; }
   const total = Math.max(6, Math.min(t + Number(plan.hold ?? 2.2), 28));
-  const clips = await stockClips(plan.bg_queries || ["dark moody clouds"], "portrait", 1, dir).catch(() => []);
-  const bg = clips[0]?.file;
+  // Arka plan HER ZAMAN video: önce ajanın sorguları, sonra genel sakin sahneler, en son yatay klip (dikeye kırpılır)
+  const BG_FALLBACK = ["night city rain window", "ocean waves aerial", "foggy forest road", "clouds timelapse sky", "candle flame dark", "snow falling night"];
+  let bg = null;
+  for (const [qs, orient] of [[plan.bg_queries || [], "portrait"], [BG_FALLBACK, "portrait"], [BG_FALLBACK, "landscape"]]) {
+    for (const q of qs) {
+      const clips = await stockClips([q], orient, 1, dir).catch(() => []);
+      if (clips[0]?.file) { bg = clips[0].file; break; }
+    }
+    if (bg) break;
+  }
+  if (!bg) throw new Error("arka plan videosu bulunamadı (stok servisi yanıt vermedi), tekrar denenecek");
   const assFile = path.join(dir, "t.ass");
   await writeFile(assFile, textAss(lines, times, total));
   const { wav } = await buildBed(plan.audio || { layers: [{ type: "pad", level: 0.6, mood: "calm" }] }, total + 2, dir, Number(plan.seed) || 1);
   const a = await encodeAac(wav, path.join(dir, "a.m4a"), dir, { len: total, fade: 1 });
   const out = path.join(dir, "text.mp4");
   const look = "eq=brightness=-0.22:saturation=0.8,boxblur=3:1";
-  const input = bg ? ["-stream_loop", "-1", "-i", bg] : ["-f", "lavfi", "-i", "color=c=0x101418:s=1080x1920:r=30"];
-  await ffmpeg([...input, "-i", a, "-map", "0:v", "-map", "1:a", "-vf",
-    `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,${look},ass=${B(assFile)}`,
+  const handle = String(prod._handle || "").replace(/[^@\w.]/g, "");
+  const mark = handle ? `,drawtext=${DRAWFONT}:text='${handle}':fontsize=34:fontcolor=white@0.55:x=(w-tw)/2:y=h-170` : "";
+  await ffmpeg(["-stream_loop", "-1", "-i", bg, "-i", a, "-map", "0:v", "-map", "1:a", "-vf",
+    `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,${look},ass=${B(assFile)}${mark}`,
     "-t", total.toFixed(2), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "copy", out], dir);
   const thumb = path.join(dir, "thumb.jpg");
   await ffmpeg(["-ss", String(Math.max(0, total - 1)), "-i", out, "-frames:v", "1", "-q:v", "3", thumb], dir);
@@ -1182,7 +1192,8 @@ async function processProduction(prod) {
   const alive = setInterval(() => { sb.from("productions").update({ status: "rendering" }).eq("id", prod.id).then(() => {}, () => {}); }, 5 * 60e3);
   log(`üretim ${prod.id} (${prod.kind}) başladı: ${prod.title}`);
   try {
-    const { data: ch } = await sb.from("channels").select("name").eq("id", prod.channel_id).single();
+    const { data: ch } = await sb.from("channels").select("name, settings").eq("id", prod.channel_id).single();
+    prod._handle = ch?.settings?.handle || "";
     const folderName = `Icerik Ajani - ${ch?.name || "kanal"}`;
 
     if (prod.kind === "text_short") {
