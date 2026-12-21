@@ -1034,26 +1034,34 @@ async function renderAmbient(prod, dir) {
 }
 
 /** ASS: satırlar sırayla belirir ve ekranda kalır (blok dikey ortalı) */
-function textAss(lines, times, total, { accent = "&H0033CCFF" } = {}) {
-  const wrap = (t, n = 20) => {
+// Yazılı short: satırlar TEK TEK, ekranın ortasında belirip solarak gider; sonraki gelir. Son satır sona kadar kalır.
+// Satır içinde *kelime* altın renkle vurgulanır; "— Yazar" satırı küçük ve italik.
+const TEXT_FONT = "Crimson Text";
+const FONT_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), "fonts");
+
+function textAss(lines, spans, total, { accent = "&H0050B4E6" } = {}) {
+  const wrap = (t, n) => {
     const out = []; let cur = "";
     for (const w of String(t).split(/\s+/)) {
-      if ((cur + " " + w).trim().length > n && cur) { out.push(cur); cur = w; } else cur = (cur + " " + w).trim();
+      if ((cur + " " + w).replace(/\*/g, "").trim().length > n && cur) { out.push(cur); cur = w; } else cur = (cur + " " + w).trim();
     }
     if (cur) out.push(cur);
     return out;
   };
-  const wrapped = lines.map((l) => wrap(l));
-  const lh = 92, gap = 46;
-  const blockH = wrapped.reduce((n, w) => n + w.length * lh, 0) + gap * (wrapped.length - 1);
-  let y = Math.max(260, (1920 - blockH) / 2);
+  const clean = (x) => x.replace(/[{}\\]/g, "");
   const ev = [];
-  wrapped.forEach((w, i) => {
-    const txt = w.map((x) => x.replace(/[{}\\]/g, "")).join("\\N");
-    const hl = /^\*(.*)\*$/.test(lines[i].trim());
-    const body = hl ? txt.replace(/^\*|\*$/g, "") : txt;
-    ev.push(`Dialogue: 0,${assTime(times[i])},${assTime(total)},T,,0,0,0,,{\\an8\\pos(540,${Math.round(y)})\\fad(350,0)${hl ? `\\c${accent}` : ""}}${body}`);
-    y += w.length * lh + gap;
+  lines.forEach((line, i) => {
+    const author = /^[—–-]\s*\S/.test(line.trim());
+    const words = line.replace(/\*/g, "").split(/\s+/).length;
+    const size = author ? 64 : words <= 5 ? 120 : words <= 9 ? 104 : 92;
+    const body = wrap(line, size >= 120 ? 16 : size >= 104 ? 20 : 23).map(clean).join("\\N")
+      // *vurgu* → altın renk (satır kırılsa da çalışır)
+      .replace(/\*([^*]+)\*/g, `{\\c${accent}}$1{\\c&H00F4F1EC&}`).replace(/\*/g, "");
+    const [st, en] = spans[i];
+    const last = i === lines.length - 1;
+    const end = last ? total : en;
+    const fadeOut = last ? 600 : 450;
+    ev.push(`Dialogue: 0,${assTime(st)},${assTime(end)},T,,0,0,0,,{\\an5\\pos(540,930)\\fs${size}${author ? "\\i1\\c&H00B4C8D2&" : ""}\\fad(450,${fadeOut})\\t(0,${Math.round((end - st) * 1000)},\\fscx103\\fscy103)}${body}`);
   });
   return `[Script Info]
 ScriptType: v4.00+
@@ -1063,7 +1071,7 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: T,${FONT},84,&H00FFFFFF,&H000000FF,&H00000000,&H78000000,-1,0,0,0,100,100,0,0,1,4,2,8,70,70,0,1
+Style: T,${TEXT_FONT},96,&H00F4F1EC,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0.5,0,1,0,3,5,90,90,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -1071,15 +1079,21 @@ ${ev.join("\n")}
 `;
 }
 
+
 /** Yazılı short: karartılmış dikey arka plan + sırayla beliren satırlar + sessiz müzik/doğa yatağı */
 async function renderTextShort(prod, dir) {
   const plan = prod.plan || {};
   const lines = (plan.lines || []).map((l) => String(l).trim()).filter(Boolean).slice(0, 7);
   if (!lines.length) throw new Error("yazı satırı yok");
-  const times = [];
-  let t = 0.4;
-  for (const l of lines) { times.push(t); t += 0.7 + l.replace(/\*/g, "").split(/\s+/).length / 3.0; }
-  const total = Math.max(6, Math.min(t + Number(plan.hold ?? 2.2), 28));
+  // Her satır okunacak kadar ekranda kalır: 1.4 sn + kelime başına ~0.33 sn; satırlar üst üste binmez
+  const spans = [];
+  let t = 0.3;
+  for (const l of lines) {
+    const dur = 1.4 + l.replace(/\*/g, "").split(/\s+/).length / 3.0;
+    spans.push([t, t + dur]);
+    t += dur + 0.12;   // çakışma yok: önceki tamamen solunca sıradaki belirir
+  }
+  const total = Math.max(6, Math.min(t + Number(plan.hold ?? 1.8), 30));
   // Arka plan HER ZAMAN video: önce ajanın sorguları, sonra genel sakin sahneler, en son yatay klip (dikeye kırpılır)
   const BG_FALLBACK = ["night city rain window", "ocean waves aerial", "foggy forest road", "clouds timelapse sky", "candle flame dark", "snow falling night"];
   let bg = null;
@@ -1092,7 +1106,9 @@ async function renderTextShort(prod, dir) {
   }
   if (!bg) throw new Error("arka plan videosu bulunamadı (stok servisi yanıt vermedi), tekrar denenecek");
   const assFile = path.join(dir, "t.ass");
-  await writeFile(assFile, textAss(lines, times, total));
+  await writeFile(assFile, textAss(lines, spans, total));
+  // Yazı tipi işin klasörüne kopyalanır: ffmpeg cwd=dir ile çalışır, fontsdir göreli verilir
+  await run("cp", ["-r", FONT_DIR, path.join(dir, "fonts")]).catch(() => {});
   const { wav } = await buildBed(plan.audio || { layers: [{ type: "pad", level: 0.6, mood: "calm" }] }, total + 2, dir, Number(plan.seed) || 1);
   const a = await encodeAac(wav, path.join(dir, "a.m4a"), dir, { len: total, fade: 1 });
   const out = path.join(dir, "text.mp4");
@@ -1100,7 +1116,7 @@ async function renderTextShort(prod, dir) {
   const handle = String(prod._handle || "").replace(/[^@\w.]/g, "");
   const mark = handle ? `,drawtext=${DRAWFONT}:text='${handle}':fontsize=34:fontcolor=white@0.55:x=(w-tw)/2:y=h-170` : "";
   await ffmpeg(["-stream_loop", "-1", "-i", bg, "-i", a, "-map", "0:v", "-map", "1:a", "-vf",
-    `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,${look},ass=${B(assFile)}${mark}`,
+    `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,${look},ass=${B(assFile)}:fontsdir=fonts${mark}`,
     "-t", total.toFixed(2), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "copy", out], dir);
   const thumb = path.join(dir, "thumb.jpg");
   await ffmpeg(["-ss", String(Math.max(0, total - 1)), "-i", out, "-frames:v", "1", "-q:v", "3", thumb], dir);
