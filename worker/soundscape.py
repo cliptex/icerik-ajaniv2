@@ -18,6 +18,7 @@ her çalışmada seed'e göre farklıdır: hazır bir kaydın kopyası değil, �
 Çıktı 44.1 kHz stereo; sonu başına yumuşakça bağlanır (saatlerce döngüde dikiş duyulmaz).
 """
 import argparse
+import inspect
 import json
 import math
 import subprocess
@@ -216,8 +217,13 @@ def build(spec: dict, seconds: float) -> np.ndarray:
         elif t == "file":
             x = file_layer(n, layer["path"])
         elif t in GEN:
-            kw = {k: v for k, v in layer.items() if k in ("intensity", "every", "key", "mood")}
-            x = GEN[t](n, rng, **kw)
+            # Ajan katmana fazladan alan koyabilir (ör. yağmura "key"): yalnızca üretecin kabul ettiklerini geçir
+            accepted = inspect.signature(GEN[t]).parameters
+            kw = {k: v for k, v in layer.items() if k in ("intensity", "every", "key", "mood") and k in accepted}
+            try:
+                x = GEN[t](n, rng, **kw)
+            except (TypeError, ValueError, KeyError):
+                x = GEN[t](n, rng)            # geçersiz değer: varsayılanla üret, işi düşürme
         else:
             continue
         x = x / (np.sqrt(np.mean(x ** 2)) + 1e-9)
