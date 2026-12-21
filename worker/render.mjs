@@ -1130,6 +1130,12 @@ async function ytAccount(channelId) {
   return data;
 }
 
+// Kritik yazma: sessizce başarısız olmasın
+async function must(q, what) {
+  const { error } = await q;
+  if (error) throw new Error(`${what}: ${error.message}`);
+}
+
 // ───── Uzun videoların yeri: Kaggle özel veri seti (ücretsiz, yüksek kota, Drive'ı doldurmaz) ─────
 let kaggleCliReady = false;
 async function kaggleCli(args) {
