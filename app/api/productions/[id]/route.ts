@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/supabase";
 import { fail } from "@/lib/http";
 import { driveDelete } from "@/lib/youtube-oauth";
+import { deleteKaggleDataset } from "@/lib/kaggle";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,9 @@ async function removeFiles(id: string): Promise<string | null> {
   if (!row) return null;
   const files = [row.video_path, row.thumb_path].filter((x): x is string => Boolean(x));
   if (files.length) await db().storage.from("media").remove(files); // best-effort: dosya yoksa sorun değil
-  if (row.drive_file_id) {
+  if (row.drive_file_id?.startsWith("kaggle:")) {
+    try { await deleteKaggleDataset(row.drive_file_id); } catch (e) { return (e as Error).message; }
+  } else if (row.drive_file_id) {
     const { data: acc } = await db().from("youtube_accounts").select("refresh_token").eq("channel_id", row.channel_id).maybeSingle();
     if (acc?.refresh_token) {
       try { await driveDelete(acc.refresh_token, row.drive_file_id); } catch (e) { return (e as Error).message; }

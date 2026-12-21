@@ -70,7 +70,7 @@ function Inner() {
     <>
       <h1>Üretim</h1>
       <p className="small muted" style={{ margin: "4px 0 16px" }}>
-        Sessiz kanallar: uzun ambiyans videoları (Drive'da), onlardan kesilen shortlar ve yazılı shortlar. İndir, YouTube'a yükle, “Yüklendi” de: dosyalar silinir, yer açılır.
+        Sessiz kanallar: uzun ambiyans videoları (Kaggle'da), onlardan kesilen shortlar ve yazılı shortlar. İndir, YouTube'a yükle, “Yüklendi” de: dosyalar silinir, yer açılır.
       </p>
 
       <div className="chips" role="tablist" aria-label="Kanal">
@@ -122,7 +122,7 @@ function Card({ p, channel, onChanged }: { p: Production; channel?: Channel; onC
   const act = async (action: "retry" | "delete" | "uploaded") => {
     let youtube_url: string | undefined;
     if (action === "uploaded") {
-      const u = prompt("YouTube bağlantısı (isteğe bağlı). Dosyalar Drive'dan ve depodan silinecek.");
+      const u = prompt("YouTube bağlantısı (isteğe bağlı). Dosyalar Kaggle'dan ve depodan silinecek.");
       if (u === null) return;
       youtube_url = u.trim() || undefined;
     }
@@ -150,7 +150,7 @@ function Card({ p, channel, onChanged }: { p: Production; channel?: Channel; onC
       {video && <video className={`player ${p.kind === "ambient" ? "" : "v"}`} controls preload="metadata" src={video} playsInline style={{ maxHeight: 360 }} />}
       <div className="xs muted">
         {p.publish_at && <>Önerilen yayın: {when(p.publish_at)} · </>}
-        {p.drive_link && <><a href={p.drive_link} target="_blank" rel="noreferrer">Drive'da aç</a> · </>}
+        {p.drive_link && <><a href={p.drive_link} target="_blank" rel="noreferrer">{p.drive_link.includes("kaggle.com") ? "Kaggle'dan indir" : "Drive'da aç"}</a> · </>}
         {p.youtube_id && <a href={`https://youtu.be/${p.youtube_id}`} target="_blank" rel="noreferrer">YouTube'da aç</a>}
       </div>
       {p.error && <div className="small err-text">{p.error.slice(0, 300)}</div>}

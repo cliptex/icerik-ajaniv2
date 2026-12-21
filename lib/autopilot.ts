@@ -8,7 +8,7 @@ import {
 import { addDays, istanbulToday } from "./occasions";
 import { latestTrend, trendStale } from "./trends";
 import { youtubeDataConfigured } from "./youtube-data";
-import { formatOf, hasYoutube, stepAmbientPlan, stepTextShorts } from "./production";
+import { formatOf, stepAmbientPlan, stepTextShorts } from "./production";
 import type { Channel, FullScript } from "./types";
 import { enqueueVoice, getVoiceProfile } from "./voice";
 import { kickWorker } from "./worker";
@@ -556,7 +556,6 @@ async function advanceProductions(channels: Channel[]): Promise<StepResult | nul
       }
     }
 
-    if (fmt === "ambient" && !(await hasYoutube(c.id))) continue; // uzun videolar doğrudan YouTube'a gider
     const kind = fmt === "ambient" ? "ambient" : "text_short";
     const daily = fmt === "ambient"
       ? Math.max(0, Math.min(Number(set.daily_long ?? 1), 3))

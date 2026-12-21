@@ -1114,72 +1114,57 @@ async function ytAccount(channelId) {
   return data;
 }
 
-// Google Drive'a parçalı yükleme (drive.file kapsamı: yalnızca uygulamanın kendi oluşturduğu dosyalar).
-// YouTube API denetimi geçilene kadar uzun ambiyans videoları buraya konur; kullanıcı Drive'dan YouTube'a elle yükler.
-async function driveFolder(token, name) {
-  const q = encodeURIComponent(`name='${name.replace(/'/g, "\\'")}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
-  const found = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json());
-  if (found.files?.[0]?.id) return found.files[0].id;
-  const made = await fetch("https://www.googleapis.com/drive/v3/files?fields=id", {
-    method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder" }),
-  }).then((r) => r.json());
-  if (!made.id) throw new Error(`Drive klasörü açılamadı: ${JSON.stringify(made).slice(0, 300)}`);
-  return made.id;
-}
-
-async function driveUpload(acc, file, name, folderName, mime = "video/mp4") {
-  let token = await accessToken(acc.refresh_token);
-  const folder = await driveFolder(token, folderName);
-  const size = (await stat(file)).size;
-  const init = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mime, "X-Upload-Content-Length": String(size) },
-    body: JSON.stringify({ name, parents: [folder] }),
-  });
-  if (!init.ok) {
-    const t = await init.text();
-    if (init.status === 403 && /storageQuotaExceeded|quota/i.test(t)) throw new Error("storageQuotaExceeded: Drive dolu (15 GB). Yüklediğin videoları Üretim sayfasında \"Yüklendi\" işaretle, Drive'dan silinsin");
-    if (init.status === 403 && /insufficient|scope/i.test(t)) throw new Error("Drive izni yok: kanalda Drive bağlantısını kaldırıp yeniden bağla");
-    throw new Error(`Drive başlatma ${init.status}: ${t.slice(0, 300)}`);
+// ───── Uzun videoların yeri: Kaggle özel veri seti (ücretsiz, yüksek kota, Drive'ı doldurmaz) ─────
+let kaggleCliReady = false;
+async function kaggleCli(args) {
+  if (!kaggleCliReady) {
+    try { await run("kaggle", ["--version"]); }
+    catch { await run("python3", ["-m", "pip", "install", "-q", "--upgrade", "kaggle"]); }
+    kaggleCliReady = true;
   }
-  const url = init.headers.get("location");
-  const CHUNK = 64 * 1024 * 1024;
-  const fh = await fsOpen(file, "r");
-  let tokenAt = Date.now();
-  try {
-    let off = 0;
-    while (off < size) {
-      const len = Math.min(CHUNK, size - off);
-      const buf = Buffer.alloc(len);
-      await fh.read(buf, 0, len, off);
-      if (Date.now() - tokenAt > 40 * 60e3) { token = await accessToken(acc.refresh_token); tokenAt = Date.now(); }
-      let res;
-      for (let attempt = 0; attempt < 5; attempt++) {
-        try {
-          res = await fetch(url, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Length": String(len), "Content-Range": `bytes ${off}-${off + len - 1}/${size}` }, body: buf });
-          if (res.status < 500) break;
-        } catch (e) { log("Drive parçası tekrar", e.message); }
-        await sleep(5000 * (attempt + 1));
-      }
-      if (!res) throw new Error("Drive parçası gönderilemedi");
-      if (res.status === 308) {
-        const range = res.headers.get("range");
-        off = range ? Number(range.split("-")[1]) + 1 : off + len;
-        continue;
-      }
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok || !j.id) throw new Error(`Drive yükleme ${res.status}: ${JSON.stringify(j).slice(0, 300)}`);
-      return { id: j.id, link: j.webViewLink || `https://drive.google.com/file/d/${j.id}/view` };
-    }
-    throw new Error("Drive yükleme bitmeden dosya sona erdi");
-  } finally { await fh.close(); }
+  return run("kaggle", args);
 }
 
-// Kritik yazma: sessizce başarısız olmasın
-async function must(q, what) {
-  const { error } = await q;
-  if (error) throw new Error(`${what}: ${error.message}`);
+const KAGGLE_OWNER = () => process.env.KAGGLE_USERNAME || "";
+
+async function kaggleDatasetUpload(file, title, slugBase) {
+  if (!KAGGLE_OWNER() || !(process.env.KAGGLE_KEY || process.env.KAGGLE_API_TOKEN)) throw new Error("Kaggle kimliği işçiye gelmedi (KAGGLE_USERNAME/KAGGLE_KEY)");
+  const slug = slugBase.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50);
+  const dir = await mkdtemp(path.join(tmpdir(), "kds-"));
+  try {
+    // Dosyayı kopyalamadan sabit bağla (3 GB'ı iki kez yazmayalım; ikisi de /tmp'de)
+    await run("ln", [file, path.join(dir, "video.mp4")]);
+    const t = String(title).replace(/[^\w .,&|-]+/g, " ").replace(/\s+/g, " ").trim();
+    const meta = { title: (t.length >= 6 ? t : `${t} video`).slice(0, 50), id: `${KAGGLE_OWNER()}/${slug}`, licenses: [{ name: "CC0-1.0" }] };
+    await writeFile(path.join(dir, "dataset-metadata.json"), JSON.stringify(meta));
+    await kaggleCli(["datasets", "create", "-p", dir, "-q"]);
+    return { id: `kaggle:${KAGGLE_OWNER()}/${slug}`, link: `https://www.kaggle.com/datasets/${KAGGLE_OWNER()}/${slug}` };
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
+/** Bir kerelik: uygulamanın Drive'a koyduğu her şeyi kalıcı siler, o videoları Kaggle'a yeniden üretir. */
+async function purgeDriveOnce() {
+  const { data: flag } = await sb.from("app_settings").select("value").eq("key", "drive_purge").maybeSingle();
+  if (flag?.value !== true) return;
+  await must(sb.from("app_settings").upsert({ key: "drive_purge", value: false }), "drive_purge bayrağı"); // iki işçi aynı anda yapmasın
+  const { data: accs } = await sb.from("youtube_accounts").select("channel_id, refresh_token");
+  const seen = new Set();
+  for (const acc of accs || []) {
+    if (seen.has(acc.refresh_token)) continue;
+    seen.add(acc.refresh_token);
+    try {
+      const token = await accessToken(acc.refresh_token);
+      // drive.file kapsamı yalnızca uygulamanın oluşturduğu dosyaları listeler: kullanıcının kendi dosyalarına dokunulamaz
+      const list = await fetch("https://www.googleapis.com/drive/v3/files?pageSize=1000&fields=files(id,name)&q=trashed%3Dfalse", { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json());
+      for (const f of list.files || []) {
+        const r = await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
+        log(`Drive'dan silindi (${r.status}): ${f.name}`);
+      }
+    } catch (e) { log("Drive temizliği:", e.message); }
+  }
+  // Drive'daki uzun videolar yeniden üretilip Kaggle'a konacak
+  await sb.from("productions").update({ status: "queued", attempts: 0, error: null, drive_file_id: null, drive_link: null })
+    .eq("kind", "ambient").or("drive_file_id.not.is.null,error.ilike.%storageQuotaExceeded%");
 }
 
 // YouTube'a otomatik yükleme yok (kullanıcı kararı). Uzun ambiyans videoları kanalın Google Drive klasörüne,
@@ -1194,7 +1179,6 @@ async function processProduction(prod) {
   try {
     const { data: ch } = await sb.from("channels").select("name, settings").eq("id", prod.channel_id).single();
     prod._handle = ch?.settings?.handle || "";
-    const folderName = `Icerik Ajani - ${ch?.name || "kanal"}`;
 
     if (prod.kind === "text_short") {
       const { final, thumb, total } = await renderTextShort(prod, dir);
@@ -1206,8 +1190,6 @@ async function processProduction(prod) {
       return;
     }
 
-    const acc = await ytAccount(prod.channel_id);
-    if (!acc) throw new Error("Bu kanala Google Drive bağlı değil (Ayarlar → Drive bağla); uzun videolar GB'larca tuttuğu için Drive'a konur");
     // Yalnızca kaydı açılmış türev short kadar kesit kurgula
     const { data: kids } = await sb.from("productions").select("*").eq("parent_id", prod.id).order("created_at");
     prod.plan = { ...(prod.plan || {}), shorts: (prod.plan?.shorts || []).slice(0, kids?.length ?? 0) };
@@ -1215,8 +1197,8 @@ async function processProduction(prod) {
     const creditTxt = credits.length ? `\n\nSounds: ${credits.join("; ")}` : "";
     const base = `productions/${prod.id}`;
     await upload(`${base}/thumb.jpg`, thumb, "image/jpeg");
-    const drive = await driveUpload(acc, final, `${safeName(prod.seo?.title || prod.title)}.mp4`, folderName);
-    log(`ambiyans Drive'a kondu: ${drive.id}`);
+    const drive = await kaggleDatasetUpload(final, safeName(prod.seo?.title || prod.title), `${safeName(ch?.name || "kanal")}-${prod.id.slice(0, 8)}`);
+    log(`ambiyans Kaggle veri setine kondu: ${drive.link}`);
     // Açıklamaya ses kaynakları eklenir (CC0 olsa da kaynak göstermek iyi)
     const seo = creditTxt ? { ...prod.seo, description: `${prod.seo?.description || ""}${creditTxt}` } : prod.seo;
     await must(sb.from("productions").update({ status: "rendered", drive_file_id: drive.id, drive_link: drive.link,
@@ -1278,6 +1260,7 @@ async function runOnce(runStarted = Date.now()) {
       return;
     }
   }
+  await purgeDriveOnce().catch((e) => log("Drive temizliği başarısız:", e.message));
   while (Date.now() - runStarted < TIME_BUDGET_MS) {
     if (ON_KAGGLE) await pullIfDue();
     if (await codeChanged()) break;

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { handle, HttpError, readJson, getChannel } from "@/lib/http";
-import { formatOf, hasYoutube, stepAmbientPlan, stepTextShorts } from "@/lib/production";
+import { formatOf, stepAmbientPlan, stepTextShorts } from "@/lib/production";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -16,7 +16,6 @@ export const POST = handle(async (req) => {
   if (!fmt) throw new HttpError("Bu kanal sessiz kanal formatında değil", 409);
   const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
   if (fmt === "ambient") {
-    if (!(await hasYoutube(channel.id))) throw new HttpError("Önce bu kanala Google Drive bağla (uzun videolar Drive'a konur)", 409);
     const r = await stepAmbientPlan(channel.id, tomorrow, Math.min(b.count, 2));
     return NextResponse.json({ ok: true, created: r.created.length });
   }

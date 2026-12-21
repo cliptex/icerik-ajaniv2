@@ -37,9 +37,8 @@ export default function Settings() {
     if (v.profile?.test_path) setTestUrl(await mediaUrl(v.profile.test_path).catch(() => ""));
   }, []);
   const [limit, setLimit] = useState<{ max: number; used: number } | null>(null);
-  const [yt, setYt] = useState<YtLink[]>([]);
-  const loadChannels = useCallback(() => api<{ channels: Channel[]; limit: { max: number; used: number }; youtube: YtLink[] }>("/api/channels")
-    .then((r) => { setChannels(r.channels); setLimit(r.limit); setYt(r.youtube ?? []); }), []);
+  const loadChannels = useCallback(() => api<{ channels: Channel[]; limit: { max: number; used: number } }>("/api/channels")
+    .then((r) => { setChannels(r.channels); setLimit(r.limit); }), []);
 
   // Google'dan dönüşte sonucu göster
   useEffect(() => {
@@ -153,7 +152,7 @@ export default function Settings() {
         <div className="section-head"><h2>Kanallar</h2>{limit && <span className="xs muted">{limit.used}/{limit.max} kanal hakkı</span>}</div>
         <div className="grid2">
           {channels.map((c) => (c.settings as Record<string, unknown>)?.format
-            ? <FormatChannelCard key={c.id} c={c} save={save} yt={yt.find((y) => y.channel_id === c.id)} onChanged={loadChannels} />
+            ? <FormatChannelCard key={c.id} c={c} save={save} />
             : <ChannelCard key={c.id} c={c} save={save} onDeleted={loadChannels} />)}
           {limit && <AddChannel limit={limit} onDone={loadChannels} />}
         </div>
@@ -162,20 +161,13 @@ export default function Settings() {
   );
 }
 
-interface YtLink { channel_id: string; youtube_title: string | null; youtube_channel_id: string | null }
 
 const FORMAT_TR: Record<string, string> = { ambient: "Sessiz ambiyans (uzun video + short)", text_shorts: "Yazılı shorts" };
 
 /** v3 sessiz kanallar: YouTube bağlantısı, günlük adet, yayın şekli, talimat */
-function FormatChannelCard({ c, save, yt, onChanged }: { c: Channel; save: (c: Channel, patch: Record<string, unknown>) => Promise<void>; yt?: YtLink; onChanged: () => Promise<void> }) {
-  const toast = useToast();
+function FormatChannelCard({ c, save }: { c: Channel; save: (c: Channel, patch: Record<string, unknown>) => Promise<void> }) {
   const s = (c.settings ?? {}) as Record<string, unknown>;
   const ambient = s.format === "ambient";
-  const unlink = async () => {
-    if (!confirm(`${c.name} kanalının Drive bağlantısı kaldırılsın mı?`)) return;
-    try { await api(`/api/youtube/${c.id}`, { method: "DELETE" }); toast("Bağlantı kaldırıldı"); await onChanged(); }
-    catch (e) { toast((e as Error).message, true); }
-  };
   return (
     <section className="card stack" style={{ ["--ch" as string]: chColor(c.slug), margin: 0 }}>
       <div className="ch-head">
@@ -190,13 +182,7 @@ function FormatChannelCard({ c, save, yt, onChanged }: { c: Channel; save: (c: C
       </div>
       <div className="xs muted" style={{ marginTop: -6 }}>{FORMAT_TR[String(s.format)] ?? String(s.format)} · otomatik pilot {s.autopilot === false ? "kapalı" : "açık"}</div>
 
-      <div className="row wrap">
-        {yt ? <>
-          <span className="pill ok grow">Drive: {yt.youtube_title}</span>
-          <button className="btn sm ghost" onClick={unlink}>Kaldır</button>
-        </> : <a className="btn sm primary" href={`/api/youtube/connect?channel_id=${c.id}`}>Google Drive bağla</a>}
-      </div>
-      {ambient && !yt && <div className="xs muted">Uzun videolar GB'larca tutar; Drive'a konur (ücretsiz 15 GB). Bağlantı olmadan uzun video üretilmez, shortlar yine gelir.</div>}
+      {ambient && <div className="xs muted">Uzun videolar Kaggle hesabında özel veri seti olarak saklanır; Üretim sayfasından indirirsin.</div>}
 
       <div className="row">
         {ambient && <label className="field grow">Günde uzun video

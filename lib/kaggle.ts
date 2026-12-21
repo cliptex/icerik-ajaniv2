@@ -93,6 +93,10 @@ export function kernelSource(): string {
     GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
     GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
     FREESOUND_API_KEY: process.env.FREESOUND_API_KEY,
+    // Uzun ambiyans videoları işçinin kendi hesabında özel veri seti olarak saklanır
+    KAGGLE_USERNAME: process.env.KAGGLE_USERNAME,
+    KAGGLE_KEY: process.env.KAGGLE_KEY,
+    KAGGLE_API_TOKEN: process.env.KAGGLE_API_TOKEN,
   };
   const envLines = Object.entries(env)
     .filter(([, v]) => v)
@@ -233,4 +237,16 @@ async function dispatchOne(n: number, count: number): Promise<{ busy: boolean; m
       prev_failure: st.failure ?? null, prev_log: prevLog, err_streak: errStreak },
   });
   return { busy: true, msg: `Kaggle başlatıldı (sürüm ${res.versionNumber ?? "?"}, ${count} iş)` };
+}
+
+/** Uzun videonun Kaggle özel veri setini siler ("Yüklendi" / "Sil" sonrası yer açılsın). */
+export async function deleteKaggleDataset(ref: string): Promise<void> {
+  const [ownerSlug, datasetSlug] = ref.replace(/^kaggle:/, "").split("/");
+  if (!ownerSlug || !datasetSlug) return;
+  const res = await fetch("https://api.kaggle.com/v1/datasets.DatasetApiService/DeleteDataset", {
+    method: "POST", cache: "no-store",
+    headers: { "Content-Type": "application/json", Authorization: authHeader(), "User-Agent": "icerik-ajaniv2/1.0" },
+    body: JSON.stringify({ ownerSlug, datasetSlug }),
+  });
+  if (!res.ok && res.status !== 404) throw new Error(`Kaggle veri seti silinemedi (${res.status}); kaggle.com/datasets/${ownerSlug}/${datasetSlug} → Settings → Delete`);
 }
