@@ -4,9 +4,12 @@ import { HttpError } from "./http";
 
 export const BUCKET = "media";
 const ALLOWED_PREFIXES = ["takes/", "shorts/", "renders/", "voice-samples/"];
+// v3 üretimleri yalnızca işçi yazar; panel sadece okur (indirme/önizleme)
+const READ_ONLY_PREFIXES = ["productions/"];
 
-export function assertPath(path: string) {
-  if (!ALLOWED_PREFIXES.some((p) => path.startsWith(p)) || path.includes("..")) {
+export function assertPath(path: string, mode: "read" | "write" = "write") {
+  const allowed = mode === "read" ? [...ALLOWED_PREFIXES, ...READ_ONLY_PREFIXES] : ALLOWED_PREFIXES;
+  if (!allowed.some((p) => path.startsWith(p)) || path.includes("..")) {
     throw new HttpError("Geçersiz dosya yolu", 400);
   }
 }
@@ -20,7 +23,7 @@ export async function signedUpload(path: string) {
 }
 
 export async function signedDownload(path: string, expiresSec = 3600, download?: string) {
-  assertPath(path);
+  assertPath(path, "read");
   const { data, error } = await db()
     .storage.from(BUCKET)
     .createSignedUrl(path, expiresSec, download ? { download } : undefined);
