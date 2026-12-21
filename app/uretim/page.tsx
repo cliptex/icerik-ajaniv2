@@ -114,6 +114,14 @@ function Card({ p, channel, onChanged }: { p: Production; channel?: Channel; onC
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (p.video_path) mediaUrl(p.video_path).then(setVideo).catch(() => {}); }, [p.video_path]);
 
+  // Telefonda dosya olarak insin (tarayıcıda oynatılıp kaydedilen kopya YouTube'da önizleme hatası verebiliyor)
+  const download = async () => {
+    try {
+      const name = `${(p.seo?.title || p.title).replace(/#\w+/g, "").replace(/[^\p{L}\p{N} _-]+/gu, "").trim().slice(0, 60) || "short"}.mp4`;
+      window.location.href = await mediaUrl(p.video_path!, name);
+    } catch (e) { toast((e as Error).message, true); }
+  };
+
   const copy = async (what: "title" | "desc" | "tags") => {
     const t = what === "title" ? (p.seo?.title || p.title) : what === "desc" ? (p.seo?.description || "") : (p.seo?.tags || []).join(", ");
     try { await navigator.clipboard.writeText(t); toast("Kopyalandı"); } catch { toast("Kopyalanamadı", true); }
@@ -155,7 +163,7 @@ function Card({ p, channel, onChanged }: { p: Production; channel?: Channel; onC
       </div>
       {p.error && <div className="small err-text">{p.error.slice(0, 300)}</div>}
       <div className="row wrap">
-        {video && p.status === "rendered" && <a className="btn sm primary" href={video} download>İndir</a>}
+        {video && p.status === "rendered" && <button className="btn sm primary" onClick={download}>İndir</button>}
         {p.status === "rendered" && <>
           <button className="btn sm" onClick={() => copy("title")}>Başlığı kopyala</button>
           <button className="btn sm" onClick={() => copy("desc")}>Açıklamayı kopyala</button>

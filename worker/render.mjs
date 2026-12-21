@@ -1000,6 +1000,11 @@ async function encodeAac(wav, out, dir, { start = 0, len = null, fade = 0 } = {}
   return out;
 }
 
+// Telefonlarda ve YouTube uygulamasında sorunsuz açılan dikey MP4: H.264 High@4.1, yuv420p, kare piksel, 30 fps,
+// AAC 48 kHz stereo, moov başta (faststart) — aksi halde YouTube "önizleme yapılamıyor" diyebiliyor
+const MOBILE_MP4 = ["-c:v", "libx264", "-profile:v", "high", "-level:v", "4.1", "-pix_fmt", "yuv420p", "-r", "30",
+  "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", "-brand", "mp42"];
+
 /** Uzun ambiyans videosu + türeyen shortlar */
 async function renderAmbient(prod, dir) {
   const plan = prod.plan || {};
@@ -1024,10 +1029,10 @@ async function renderAmbient(prod, dir) {
     const v = path.join(dir, `short-${i}.mp4`);
     const a = await encodeAac(wav, path.join(dir, `short-${i}.m4a`), dir, { start: 60 * (i + 1), len, fade: 1.5 });
     const cap = String(sp.caption || "").slice(0, 60);
-    const vf = ["scale=-2:1920", "crop=1080:1920", ...(cap ? [`drawtext=${DRAWFONT}:text='${escDraw(cap)}':fontcolor=white:fontsize=64:` +
+    const vf = ["scale=1080:1920:force_original_aspect_ratio=increase", "crop=1080:1920", "setsar=1", ...(cap ? [`drawtext=${DRAWFONT}:text='${escDraw(cap)}':fontcolor=white:fontsize=64:` +
       `borderw=4:bordercolor=black@0.6:x=(w-text_w)/2:y=h*0.16`] : [])].join(",");
     await ffmpeg(["-stream_loop", "-1", "-i", seg, "-i", a, "-map", "0:v", "-map", "1:a", "-vf", vf, "-t", String(len),
-      "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "copy", "-shortest", v], dir);
+      "-preset", "veryfast", "-crf", "22", ...MOBILE_MP4, "-shortest", v], dir);
     shorts.push({ file: v, len, spec: sp });
   }
   return { final, thumb, total, credits, shorts };
@@ -1116,8 +1121,8 @@ async function renderTextShort(prod, dir) {
   const handle = String(prod._handle || "").replace(/[^@\w.]/g, "");
   const mark = handle ? `,drawtext=${DRAWFONT}:text='${handle}':fontsize=34:fontcolor=white@0.55:x=(w-tw)/2:y=h-170` : "";
   await ffmpeg(["-stream_loop", "-1", "-i", bg, "-i", a, "-map", "0:v", "-map", "1:a", "-vf",
-    `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,${look},ass=${B(assFile)}:fontsdir=fonts${mark}`,
-    "-t", total.toFixed(2), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "copy", out], dir);
+    `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,${look},ass=${B(assFile)}:fontsdir=fonts${mark}`,
+    "-t", total.toFixed(2), "-preset", "veryfast", "-crf", "21", ...MOBILE_MP4, out], dir);
   const thumb = path.join(dir, "thumb.jpg");
   await ffmpeg(["-ss", String(Math.max(0, total - 1)), "-i", out, "-frames:v", "1", "-q:v", "3", thumb], dir);
   return { final: out, thumb, total };
