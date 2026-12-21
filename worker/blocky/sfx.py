@@ -78,6 +78,30 @@ def music(seconds, rng, bpm=124):
         t += beat * 4; bar += 1
     return buf
 
+def plop(pitch):
+    n = int(0.09 * SR); t = np.arange(n) / SR
+    f = pitch * (1 + 0.6 * np.exp(-t * 60))
+    return np.sin(2 * np.pi * np.cumsum(f) / SR) * env(n, 0.001, 0.035)
+
+def sad_trombone():
+    out = np.zeros(int(1.5 * SR))
+    for k, f in enumerate((392, 370, 349, 311)):
+        dur = 0.32 if k < 3 else 0.7
+        n = int(dur * SR); t = np.arange(n) / SR
+        vib = 1 + (0.02 * np.sin(2 * np.pi * 6 * t) if k == 3 else np.zeros(n))
+        w = np.sign(np.sin(2 * np.pi * np.cumsum(f * vib) / SR)) * 0.35 + np.sin(2 * np.pi * np.cumsum(f * vib) / SR) * 0.4
+        w *= env(n, 0.02, dur * 0.8)
+        i = int(k * 0.32 * SR); out[i:i + n] += w[: len(out) - i]
+    return out
+
+def fanfare():
+    out = np.zeros(int(1.4 * SR))
+    for k, (f, d) in enumerate(((523, 0.12), (659, 0.12), (784, 0.12), (1047, 0.8))):
+        i = int(sum(x[1] for x in ((523, 0.12), (659, 0.12), (784, 0.12))[:k]) * SR)
+        x = tone(f, d, "square", d * 0.7) * 0.5 + tone(f * 2, d, "sine", d * 0.6) * 0.25
+        out[i:i + len(x)] += x[: len(out) - i]
+    return out
+
 def build(meta, theme="building", seed=1):
     rng = np.random.default_rng(seed)
     total = float(meta["seconds"]) + 0.6
@@ -89,8 +113,18 @@ def build(meta, theme="building", seed=1):
         t = w0 + 0.15
         while t < w1:
             add(buf, work_hit(theme, rng), t, 0.55); t += step * rng.uniform(0.85, 1.15)
-        add(buf, pop(rng), p["pop"], 0.8)
-        add(buf, ding(), p["pop"] + 0.05, 0.45 + 0.15 * (i == len(meta["parts"]) - 1))
+        for k, tp in enumerate(p.get("pieces", [])):        # her parça oturuşunda yükselen "plop"
+            add(buf, plop(330 * 2 ** (min(k, 14) / 12)), tp + 0.15, 0.45)
+        if "fail" in p:
+            add(buf, pop(rng), p["fail"], 0.6)
+            add(buf, sad_trombone(), p["fail"] + 0.25, 0.55)
+        elif "reveal" in p:
+            add(buf, fanfare(), p["reveal"], 0.6)
+            add(buf, ding(), p["reveal"] + 0.5, 0.5)
+            for k in range(6): add(buf, pop(rng), p["reveal"] + 0.2 + k * 0.07, 0.25)
+        else:
+            add(buf, pop(rng), p["pop"], 0.8)
+            add(buf, ding(), p["pop"] + 0.05, 0.45)
     buf = buf[: int(total * SR)]
     fade = int(0.5 * SR); buf[-fade:] *= np.linspace(1, 0, fade)
     buf /= max(1e-6, np.abs(buf).max() / 0.85)

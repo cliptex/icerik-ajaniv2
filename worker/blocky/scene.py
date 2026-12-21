@@ -84,11 +84,22 @@ def bloop(loc=(0, 0, 0)):
         arms[side] = a
     head = empty("head", (0, 0, 2.0), body)
     box("headm", (0.62, 0.62, 0.62), (0, 0, 2.33), "#F5CD30", head, bevel=0.12)
-    for x in (-0.13, 0.13):
-        box("eye", (0.07, 0.03, 0.13), (x, -0.32, 2.4), "#1B1B1B", head, bevel=0.02)
-    box("mouth", (0.26, 0.03, 0.05), (0, -0.32, 2.2), "#1B1B1B", head, bevel=0.02)
+    eyes = [box("eye", (0.07, 0.03, 0.13), (x, -0.32, 2.4), "#1B1B1B", head, bevel=0.02) for x in (-0.13, 0.13)]
+    # ifadeler: düz / mutlu (geniş gülüş) / üzgün (aşağı kıvrık) / şaşkın (O)
+    faces = {"neutral": [box("m_n", (0.26, 0.03, 0.05), (0, -0.32, 2.2), "#1B1B1B", head, bevel=0.02)]}
+    faces["happy"] = [box("m_h", (0.3, 0.03, 0.06), (0, -0.32, 2.18), "#1B1B1B", head, bevel=0.02),
+                      box("m_hl", (0.05, 0.03, 0.08), (-0.16, -0.32, 2.22), "#1B1B1B", head, bevel=0.01),
+                      box("m_hr", (0.05, 0.03, 0.08), (0.16, -0.32, 2.22), "#1B1B1B", head, bevel=0.01)]
+    faces["sad"] = [box("m_s", (0.22, 0.03, 0.05), (0, -0.32, 2.2), "#1B1B1B", head, bevel=0.02),
+                    box("m_sl", (0.05, 0.03, 0.08), (-0.13, -0.32, 2.16), "#1B1B1B", head, bevel=0.01),
+                    box("m_sr", (0.05, 0.03, 0.08), (0.13, -0.32, 2.16), "#1B1B1B", head, bevel=0.01)]
+    faces["wow"] = [box("m_o", (0.14, 0.03, 0.14), (0, -0.32, 2.19), "#1B1B1B", head, bevel=0.04)]
+    shades = [box("shade", (0.5, 0.04, 0.12), (0, -0.34, 2.4), "#0B0B0B", head, bevel=0.02),
+              box("shade_glint", (0.1, 0.02, 0.03), (-0.12, -0.36, 2.43), "#FFFFFF", head, bevel=0.0)]
+    hat = [box("cap", (0.66, 0.66, 0.16), (0, 0, 2.7), "#E63946", head, bevel=0.06),
+           box("brim", (0.5, 0.3, 0.05), (0, -0.4, 2.63), "#E63946", head, bevel=0.02)]
     root.location = loc
-    return {"root": root, "body": body, "armL": arms["L"], "armR": arms["R"], "head": head,
+    return {"root": root, "body": body, "eyes": eyes, "faces": faces, "shades": shades, "hat": hat, "armL": arms["L"], "armR": arms["R"], "head": head,
             "legL": bpy.data.objects["legL"], "legR": bpy.data.objects["legR"]}
 
 def capy(loc=(0, 0, 0), scale=1.0):
@@ -263,6 +274,115 @@ def cheer(ch, f0):
         key(ch["armL"], "rotation_euler", f, -math.pi * (0.95 if i % 2 == 0 else 0.75), 1)
         key(ch["body"], "location", f, 0.35 if i % 2 == 0 else 0.0, 2)
 
+
+# ───────── görünürlük ve sahne yönetimi ─────────
+def vis(o, frames_on):
+    """frames_on: [(başlangıç, bitiş)] aralıklarında görünür, dışında gizli (çocuklarıyla)."""
+    objs = [o] + list(o.children_recursive)
+    for x in objs:
+        x.hide_render = True; x.keyframe_insert("hide_render", frame=0)
+        for a, b in frames_on:
+            x.hide_render = False; x.keyframe_insert("hide_render", frame=a)
+            x.hide_render = True; x.keyframe_insert("hide_render", frame=b)
+
+def face(ch, mood, f):
+    for k, objs in ch["faces"].items():
+        for o in objs:
+            o.hide_render = (k != mood); o.keyframe_insert("hide_render", frame=f)
+
+def blink(ch, f):
+    for e in ch["eyes"]:
+        key(e, "scale", f, 1.0, 2); key(e, "scale", f + 2, 0.15, 2); key(e, "scale", f + 5, 1.0, 2)
+
+def assemble(p, f0, f1, fe, rnd, drop=1.6):
+    """Nesnenin parçaları alttan üste sırayla yukarıdan düşüp oturur (zıplayarak)."""
+    parts = sorted([c for c in p.children if c.type == "MESH"], key=lambda c: (c.matrix_world.translation.z, rnd.random()))
+    n = max(1, len(parts))
+    for i, c in enumerate(parts):
+        t = int(f0 + (f1 - f0) * i / n)
+        z = c.location.z
+        c.hide_render = True; c.keyframe_insert("hide_render", frame=0)
+        c.hide_render = False; c.keyframe_insert("hide_render", frame=t)
+        c.hide_render = True; c.keyframe_insert("hide_render", frame=fe)
+        key(c, "location", t, z + drop, 2)
+        key(c, "location", t + 4, z - 0.06, 2)
+        key(c, "location", t + 7, z, 2)
+    return [int(f0 + (f1 - f0) * i / n) for i in range(n)]
+
+def fail(p, f, rnd):
+    """1. seviye: biter bitmez rezil olur — devrilir, ezilir ya da batar."""
+    kind = rnd.choice(["topple", "squash", "sink"])
+    if kind == "topple":
+        key(p, "rotation_euler", f, 0.0, 1); key(p, "rotation_euler", f + 10, math.radians(rnd.choice([-80, 80])), 1)
+        key(p, "location", f + 10, p.location.z, 2)
+    elif kind == "squash":
+        p.scale = (1, 1, 1); p.keyframe_insert("scale", frame=f)
+        p.scale = (1.35, 1.35, 0.25); p.keyframe_insert("scale", frame=f + 8)
+    else:
+        key(p, "location", f, p.location.z, 2); key(p, "location", f + 18, p.location.z - 1.2, 2)
+    return kind
+
+def showoff(p, f, F_end):
+    """Son seviye: zıplayıp kendi etrafında döner, nabız gibi büyür."""
+    key(p, "rotation_euler", f, 0.0, 2); key(p, "rotation_euler", f + 24, math.tau, 2)
+    key(p, "location", f, p.location.z, 2); key(p, "location", f + 8, p.location.z + 0.6, 2); key(p, "location", f + 18, p.location.z, 2)
+    for k, sc_ in ((f, 1.0), (f + 6, 1.18), (f + 12, 1.0), (f + 30, 1.06), (min(F_end, f + 44), 1.0)):
+        p.scale = (sc_,) * 3; p.keyframe_insert("scale", frame=k)
+
+def confetti(at, f, F_end, rnd, n=46):
+    cols = ["#FF4D6D", "#FFD23F", "#4DA3FF", "#7AE582", "#C77DFF", "#FFFFFF"]
+    for i in range(n):
+        c = box("conf", (0.09, 0.09, 0.03), at, rnd.choice(cols), bevel=0.0)
+        a = rnd.uniform(0, math.tau); r = rnd.uniform(1.2, 3.4); up = rnd.uniform(1.8, 3.6)
+        x1, y1 = at[0] + math.cos(a) * r, at[1] + math.sin(a) * r * 0.6
+        c.location = at; c.keyframe_insert("location", frame=f)
+        c.location = ((at[0] + x1) / 2, (at[1] + y1) / 2, at[2] + up); c.keyframe_insert("location", frame=f + 10)
+        c.location = (x1, y1, 0.05); c.keyframe_insert("location", frame=f + 34)
+        c.rotation_euler = (0, 0, 0); c.keyframe_insert("rotation_euler", frame=f)
+        c.rotation_euler = (rnd.uniform(4, 12), rnd.uniform(4, 12), 0); c.keyframe_insert("rotation_euler", frame=f + 34)
+        vis(c, [(f, F_end)])
+
+def walk_in(ch, f0, frm, to):
+    key(ch["root"], "location", f0, frm, 0); key(ch["root"], "location", f0 + 14, to, 0)
+    for i, f in enumerate(range(f0, f0 + 15, 4)):
+        s_ = 0.5 if i % 2 else -0.5
+        key(ch["legL"], "rotation_euler", f, s_, 0); key(ch["legR"], "rotation_euler", f, -s_, 0)
+    key(ch["legL"], "rotation_euler", f0 + 16, 0.0, 0); key(ch["legR"], "rotation_euler", f0 + 16, 0.0, 0)
+
+def sad_pose(ch, f):
+    key(ch["head"], "rotation_euler", f, 0.0, 0); key(ch["head"], "rotation_euler", f + 8, 0.35, 0)
+    key(ch["armL"], "rotation_euler", f + 2, 0.0, 1); key(ch["armR"], "rotation_euler", f + 2, 0.0, 1)
+    key(ch["armL"], "rotation_euler", f + 10, -0.5, 1); key(ch["armR"], "rotation_euler", f + 10, 0.5, 1)  # omuz silkme
+    key(ch["head"], "rotation_euler", f + 40, 0.0, 0)
+
+def decorate(palette, rnd):
+    """Palete göre arka plan: kar → çam/kartopu, çöl → kaktüs, gece → fener, şeker → lolipop, güneşli → yuvarlak ağaç."""
+    spots = [(rnd.uniform(-9, 9), rnd.uniform(3.5, 14)) for _ in range(14)]
+    for x, y in spots:
+        if palette == "snow":
+            if rnd.random() < 0.6:
+                cyl("trunk", 0.12, 0.5, (x, y, 0.25), "#6B3E26", verts=8)
+                for k in range(3):
+                    bpy.ops.mesh.primitive_cone_add(vertices=8, radius1=0.8 - k * 0.2, depth=0.8, location=(x, y, 0.7 + k * 0.45))
+                    C.active_object.data.materials.append(mat("pine", hexrgb("#2D6A4F")))
+            else: sphere("mound", rnd.uniform(0.4, 0.9), (x, y, 0), "#FFFFFF")
+        elif palette == "desert":
+            cyl("cactus", 0.25, rnd.uniform(1.2, 2.4), (x, y, 0.9), "#52B788", verts=10)
+        elif palette == "night":
+            cyl("pole", 0.07, 2.6, (x, y, 1.3), "#2B2D42", verts=8); sphere("lamp", 0.22, (x, y, 2.7), "#FFE8A3", emit=5)
+        elif palette == "candy":
+            cyl("stick", 0.05, 1.5, (x, y, 0.75), "#FFFFFF", verts=8)
+            sphere("pop", 0.45, (x, y, 1.6), rnd.choice(["#FF8FAB", "#B8F2E6", "#FFD6A5", "#CDB4DB"]))
+        else:
+            cyl("trunk", 0.15, 0.9, (x, y, 0.45), "#8B5A3C", verts=8)
+            sphere("leaves", rnd.uniform(0.6, 1.0), (x, y, 1.3), rnd.choice(["#52B788", "#74C69D", "#95D5B2"]))
+    # birkaç renkli blok her sahnede (blok dünyası hissi)
+    for _ in range(6):
+        x, y = rnd.uniform(-8, 8), rnd.uniform(2.5, 9)
+        box("deco", (rnd.uniform(0.5, 1.2),) * 2 + (rnd.uniform(0.3, 1.2),), (x, y, 0.3), rnd.choice(["#FFE066", "#B4F8C8", "#A0C4FF", "#FFADAD"]), bevel=0.08)
+
+CAM_ANGLES = [((0.4, -11, 4.2), 35), ((-6.5, -9.0, 3.6), 35), ((3.5, -8.0, 1.5), 30), ((0.4, -10.5, 7.5), 32), ((6.0, -8.5, 4.0), 35)]
+
 # ───────── sahne ─────────
 PALETTES = {
     "sunny": ("#9FD8FF", "#7ED957", "#FFFFFF"),
@@ -290,57 +410,98 @@ def build(plan, out):
     world.color = hexrgb(sky)
     bpy.ops.mesh.primitive_plane_add(size=60, location=(0, 0, 0))
     g = C.active_object; g.data.materials.append(mat("ground", hexrgb(ground), 0.9))
-    # zemin üzerinde stud deseni hissi için birkaç blok süs
-    for _ in range(18):
-        x, y = rnd.uniform(-9, 9), rnd.uniform(2, 14)
-        box("deco", (rnd.uniform(0.5, 1.4),) * 2 + (rnd.uniform(0.3, 1.6),), (x, y, 0.3), rnd.choice(["#FFFFFF", "#FFE066", "#B4F8C8", "#A0C4FF"]), bevel=0.08)
+    decorate(plan.get("palette", "sunny"), rnd)
 
     bpy.ops.object.light_add(type="SUN", location=(4, -6, 10))
     sun = C.active_object; sun.data.energy = 3.2; sun.rotation_euler = (math.radians(50), 0, math.radians(30))
     sun.data.color = hexrgb(light)
 
     ch = bloop((-1.1, 0, 0))
-    cp = capy((2.9, 0.9, 0), 0.8) if plan.get("capy", True) else None
+    cp = capy((3.1, -0.9, 0), 0.8) if plan.get("capy", True) else None
     if cp: cp.rotation_euler[2] = math.radians(-25)
 
     labels = plan.get("labels") or ["1 SECOND", "1 MINUTE", "1 HOUR"]
     per = float(plan.get("seconds_per_part", 4.5))
     F = int(per * fps)
     subject = plan.get("subject", "tower")
+    n = len(labels)
+    total = n * F
     parts = []
-    for i, lab in enumerate(labels):
-        f0 = 1 + i * F
-        level = i + 1
-        p = prop(subject, level, (0.9, -0.3, 0), rnd)
-        if plan.get("format") == "eras":
-            style_era(p, i, len(labels))
-        # görünürlük: yalnızca kendi bölümünde
-        p.hide_render = True; p.keyframe_insert("hide_render", frame=1)
-        p.hide_render = False; p.keyframe_insert("hide_render", frame=f0)
-        p.hide_render = True; p.keyframe_insert("hide_render", frame=f0 + F)
-        for c in p.children_recursive:
-            c.hide_render = True; c.keyframe_insert("hide_render", frame=1)
-            c.hide_render = False; c.keyframe_insert("hide_render", frame=f0)
-            c.hide_render = True; c.keyframe_insert("hide_render", frame=f0 + F)
-        work_end = f0 + int(F * 0.55)
-        work_loop(ch, f0, work_end, speed=[3.5, 1.6, 1.0][min(i, 2)])
-        pop_in(p, f0 + int(F * 0.15), work_end)
-        cheer(ch, work_end + 2)
-        if cp:
-            key(cp, "location", f0, 0.0, 2); key(cp, "location", work_end + 6, 0.25 if i == len(labels) - 1 else 0.05, 2); key(cp, "location", work_end + 12, 0.0, 2)
-        parts.append({"label": lab, "start": (f0 - 1) / fps, "end": (f0 - 1 + F) / fps,
-                      "work": [(f0 - 1) / fps, (work_end - 1) / fps], "pop": (work_end - 1) / fps, "speed": [3.5, 1.6, 1.0][min(i, 2)]})
-
-    # kamera: hafif yakınlaşma, dikey kadraj
-    bpy.ops.object.camera_add(location=(0.4, -11, 4.2))
+    face(ch, "neutral", 0)
+    vis(ch["shades"][0], []); vis(ch["shades"][1], [])
+    for o in ch["hat"]: vis(o, [])
+    angles = rnd.sample(CAM_ANGLES[1:], k=min(n - 1, len(CAM_ANGLES) - 1))
+    bpy.ops.object.camera_add(location=CAM_ANGLES[0][0])
     cam = C.active_object; sc.camera = cam
-    cam.data.lens = 35
     target = empty("cam_t", (0.4, 0, 1.6))
     t = cam.constraints.new("TRACK_TO"); t.target = target; t.track_axis = "TRACK_NEGATIVE_Z"; t.up_axis = "UP_Y"
-    total = len(labels) * F
-    for i in range(len(labels)):
+
+    for i, lab in enumerate(labels):
         f0 = 1 + i * F
-        key(cam, "location", f0, -11.0, 1); key(cam, "location", f0 + F - 1, -9.6, 1)
+        fe = f0 + F
+        last = i == n - 1
+        level = 1 if i == 0 else (3 if last else 2)
+        big = subject in ("house", "car", "sandcastle", "christmas_tree", "tower")
+        p = prop(subject, level, (1.5, 0.5, 0) if (big and level == 3) else (0.9, -0.3, 0), rnd)
+        if plan.get("format") == "eras":
+            style_era(p, i, n)
+
+        # kamera: her bölüm farklı açı; ilk karede kesme, bölüm boyunca yavaş itme
+        loc, lens = CAM_ANGLES[0] if i == 0 else angles[(i - 1) % len(angles)]
+        if last:   # final: geniş kahraman açısı, nesne ve Bloop birlikte kadrajda
+            loc, lens = ((1.0, -14.5 if big else -12.0, 2.4), 32)
+        for k, (dx, f) in enumerate(((0.0, f0), (0.08, fe - 1))):
+            cam.location = (loc[0] * (1 - dx), loc[1] * (1 - dx), loc[2]); cam.keyframe_insert("location", frame=f)
+            cam.data.lens = lens; cam.data.keyframe_insert("lens", frame=f)
+
+        # Bloop yandan koşarak gelir, çalışır
+        walk_in(ch, f0, rnd.choice([-4.5, -3.8]), -1.1)
+        key(ch["root"], "location", fe - 1, -1.1, 0)      # bölüm sonuna kadar yerinde kalsın (sonraki girişe kaymasın)
+        blink(ch, f0 + 20)
+        face(ch, "neutral", f0)
+        build0 = f0 + 14
+        build1 = f0 + int(F * (0.35 if level == 1 else 0.55))
+        work_loop(ch, build0, build1, speed=[3.5, 1.6, 1.0][min(i, 2)])
+        times = assemble(p, build0, build1, fe, rnd, drop=1.2 if level == 1 else 1.8)
+        done = build1 + 4
+
+        if level == 1:
+            kind = fail(p, done + 6, rnd)
+            face(ch, "wow", done + 6); face(ch, "sad", done + 16)
+            sad_pose(ch, done + 16)
+            if cp:  # Capy kafasını sallar
+                key(cp, "rotation_euler", done + 16, math.radians(-25), 2)
+                key(cp, "rotation_euler", done + 22, math.radians(-5), 2)
+                key(cp, "rotation_euler", done + 28, math.radians(-40), 2)
+                key(cp, "rotation_euler", done + 34, math.radians(-25), 2)
+            event = {"fail": (done + 6 - 1) / fps, "fail_kind": kind}
+        elif not last:
+            face(ch, "happy", done)
+            cheer(ch, done + 2)
+            if cp:
+                key(cp, "location", done, 0.0, 2); key(cp, "location", done + 6, 0.3, 2); key(cp, "location", done + 12, 0.0, 2)
+            event = {}
+        else:
+            face(ch, "wow", done); face(ch, "happy", done + 14)
+            # final: gözlük/şapka takılır, nesne şov yapar, konfeti, kamera vuruşu
+            vis(ch["shades"][0], [(done + 10, fe)]); vis(ch["shades"][1], [(done + 10, fe)])
+            for o in ch["hat"]: vis(o, [(done + 10, fe)])
+            showoff(p, done + 4, fe)
+            confetti((p.location.x, p.location.y, 2.2), done + 6, fe, rnd)
+            cheer(ch, done + 10); cheer(ch, done + 34)
+            if cp:
+                for k in range(3):
+                    key(cp, "location", done + 6 + k * 12, 0.0, 2); key(cp, "location", done + 12 + k * 12, 0.55, 2)
+                key(cp, "location", done + 42, 0.0, 2)
+                key(cp, "rotation_euler", done + 6, math.radians(-25), 2); key(cp, "rotation_euler", done + 30, math.radians(-25) + math.tau, 2)
+            cam.data.lens = lens; cam.data.keyframe_insert("lens", frame=done + 4)
+            cam.data.lens = lens * 1.15; cam.data.keyframe_insert("lens", frame=done + 10)
+            cam.data.lens = lens * 1.08; cam.data.keyframe_insert("lens", frame=fe - 1)
+            event = {"reveal": (done + 4 - 1) / fps}
+
+        parts.append({"label": lab, "start": (f0 - 1) / fps, "end": (fe - 1) / fps,
+                      "work": [(build0 - 1) / fps, (build1 - 1) / fps], "pop": (done - 1) / fps,
+                      "pieces": [(x - 1) / fps for x in times], "speed": [3.5, 1.6, 1.0][min(i, 2)], "level": level, **event})
 
     sc.frame_start, sc.frame_end = 1, total
     # Workbench: CPU'da hızlı, blok estetiğine uygun (stüdyo ışığı, gölge, kenar boşluğu)
