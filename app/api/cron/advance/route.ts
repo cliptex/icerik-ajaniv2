@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { advanceFor } from "@/lib/autopilot";
 import { dispatchKaggleIfNeeded } from "@/lib/kaggle";
-import { cleanupProductions, cleanupShorts, cleanupTopics, sendDueReminders } from "@/lib/cleanup";
+import { cleanupProductions, cleanupShorts, cleanupTopics, purgeDrive, sendDueReminders } from "@/lib/cleanup";
 import { pushAll } from "@/lib/push";
 
 export const runtime = "nodejs";
@@ -16,7 +16,7 @@ export async function GET(req: Request) {
   }
   // Temizlik + "Yüklenecek" hatırlatmaları (hızlı; hata turu durdurmasın)
   let housekeeping: string[] = [];
-  try { housekeeping = [...await cleanupTopics(), ...await cleanupShorts(), ...await cleanupProductions(), ...await sendDueReminders(pushAll)]; }
+  try { housekeeping = [...await purgeDrive(), ...await cleanupTopics(), ...await cleanupShorts(), ...await cleanupProductions(), ...await sendDueReminders(pushAll)]; }
   catch (e) { housekeeping = [`temizlik hatası: ${(e as Error).message}`]; }
   // Bir adım ~2 dk sürebilir; 300 sn sınırını aşmamak için yeni adıma 150 sn'den sonra başlama
   const log = await advanceFor(150_000);

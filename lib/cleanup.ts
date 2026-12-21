@@ -211,3 +211,31 @@ export async function cleanupProductions(): Promise<string[]> {
   await must(db().from("productions").delete().in("id", stale.map((p) => p.id)), "eski üretimleri silme");
   return [`${stale.length} süresi dolan short silindi`];
 }
+
+/**
+ * Bir kerelik Drive boşaltma (app_settings.drive_purge = true): uygulamanın Drive'a koyduğu tüm dosyalar kalıcı silinir
+ * (drive.file kapsamı kullanıcının kendi dosyalarını göremez), o uzun videolar Kaggle'a konmak üzere yeniden üretilir.
+ */
+export async function purgeDrive(): Promise<string[]> {
+  const { data: flag } = await db().from("app_settings").select("value").eq("key", "drive_purge").maybeSingle();
+  if (flag?.value !== true) return [];
+  await must(db().from("app_settings").upsert({ key: "drive_purge", value: false }), "drive_purge bayrağı");
+  const { accessTokenFor } = await import("./youtube-oauth");
+  const { data: accs } = await db().from("youtube_accounts").select("refresh_token");
+  let deleted = 0;
+  const errors: string[] = [];
+  for (const rt of new Set((accs ?? []).map((a) => a.refresh_token as string))) {
+    try {
+      const token = await accessTokenFor(rt);
+      const list = (await fetch("https://www.googleapis.com/drive/v3/files?pageSize=1000&fields=files(id)&q=trashed%3Dfalse",
+        { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json())) as { files?: { id: string }[] };
+      for (const f of list.files ?? []) {
+        const r = await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
+        if (r.ok || r.status === 404) deleted++; else errors.push(`${f.id}: ${r.status}`);
+      }
+    } catch (e) { errors.push((e as Error).message); }
+  }
+  await must(db().from("productions").update({ status: "queued", attempts: 0, error: null, drive_file_id: null, drive_link: null })
+    .eq("kind", "ambient").or("drive_file_id.not.is.null,error.ilike.%storageQuotaExceeded%"), "uzun videoları yeniden sıraya alma");
+  return [`Drive boşaltıldı: ${deleted} dosya silindi${errors.length ? `, hata: ${errors.join("; ").slice(0, 300)}` : ""}`];
+}
