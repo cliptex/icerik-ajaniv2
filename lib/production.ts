@@ -10,14 +10,15 @@ import type { Channel } from "./types";
  * v3 sessiz kanallar (settings.format):
  *   "ambient"     — uzun ambiyans videoları (saatlerce, seslendirme yok) + her birinden 2 dikey short
  *   "text_shorts" — yazılı shortlar (satırlar sırayla belirir, yumuşak müzik/doğa yatağı)
+ *   "blocky"      — 3B blok karakter animasyon shortları (Bloop + Capy; "1 sn vs 1 sa", "2000 vs 2050")
  * Plan ajanı yazar; worker (Kaggle) sesi kodla üretir, kurgular ve doğrudan YouTube'a yükler.
  */
 
-export type ProductionFormat = "ambient" | "text_shorts";
+export type ProductionFormat = "ambient" | "text_shorts" | "blocky";
 
 export const formatOf = (c: Channel): ProductionFormat | null => {
   const f = (c.settings as Record<string, unknown>)?.format;
-  return f === "ambient" || f === "text_shorts" ? f : null;
+  return f === "ambient" || f === "text_shorts" || f === "blocky" ? f : null;
 };
 
 const st = (c: Channel) => (c.settings ?? {}) as Record<string, unknown>;
@@ -185,4 +186,46 @@ export async function stepTextShorts(channelId: string, forDate: string, count: 
 export async function hasYoutube(channelId: string): Promise<boolean> {
   const { count } = await db().from("youtube_accounts").select("channel_id", { count: "exact", head: true }).eq("channel_id", channelId);
   return (count ?? 0) > 0;
+}
+
+const BLOCKY_SUBJECTS = ["ice_cream", "cake", "house", "snowman", "burger", "pizza", "christmas_tree", "car", "sandcastle", "tower"] as const;
+const BlockyOut = z.object({
+  shorts: z.array(z.object({
+    format: z.enum(["time_levels", "eras"]).catch("time_levels"),
+    subject: z.enum(BLOCKY_SUBJECTS).catch("tower"),
+    labels: z.array(z.string().min(1).max(16)).min(2).max(4),
+    palette: z.enum(["sunny", "candy", "night", "desert", "snow"]).catch("sunny"),
+    theme: z.enum(["cooking", "building", "water"]).catch("building"),
+    hook: z.string().max(40).default(""),
+    seo: Seo,
+  })).min(1),
+});
+
+/** 3B blok shortları planlar; işçi Blender ile çizer, kodla ses üretir. */
+export async function stepBlockyShorts(channelId: string, forDate: string, count: number) {
+  const channel = await getChannel(channelId);
+  const { data: recent } = await db().from("productions").select("title, plan").eq("channel_id", channelId).eq("kind", "blocky_short")
+    .order("created_at", { ascending: false }).limit(40);
+  const { count: already } = await db().from("productions").select("id", { count: "exact", head: true })
+    .eq("channel_id", channelId).eq("kind", "blocky_short").eq("for_date", forDate);
+  const { data, usage } = await runAgent({
+    agent: "blocky_shorts", channel,
+    input: {
+      for_date: forDate, count, occasions: seasonal(forDate),
+      trend_insights: briefInsights((await latestTrend(channelId, "short"))?.insights),
+      recent: (recent ?? []).map((r) => ({ title: r.title, format: (r.plan as { format?: string })?.format, subject: (r.plan as { subject?: string })?.subject })),
+    },
+    schema: BlockyOut, maxTokens: 4000, searchRecency: null,
+  });
+  const rows = data.shorts.slice(0, count).map((x, i) => ({
+    channel_id: channelId, kind: "blocky_short", status: "queued", for_date: forDate,
+    title: x.seo.title.slice(0, 100),
+    publish_at: at(forDate, TEXT_SHORT_HOURS[((already ?? 0) + i) % TEXT_SHORT_HOURS.length]),
+    plan: { format: x.format, subject: x.subject, labels: x.labels.slice(0, 3), palette: x.palette, theme: x.theme, hook: x.hook,
+      seed: Math.floor(Math.random() * 1e9) },
+    seo: { ...x.seo, tags: x.seo.tags.slice(0, 12) },
+  }));
+  const { data: inserted, error } = await db().from("productions").insert(rows).select();
+  if (error) throw new Error(error.message);
+  return { created: inserted ?? [], usage };
 }

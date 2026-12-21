@@ -1128,6 +1128,61 @@ async function renderTextShort(prod, dir) {
   return { final: out, thumb, total };
 }
 
+
+/* ───────────── 3B blok animasyon shortu (Blender bpy, Workbench; CPU'da kare başı ~1 sn) ───────────── */
+const BLOCKY_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), "blocky");
+const SYS_PY = process.env.SYS_PYTHON || "python3";
+let bpyReady = false;
+async function ensureBpy() {
+  if (bpyReady) return;
+  try { await run(SYS_PY, ["-c", "import bpy"]); }
+  catch {
+    log("Blender (bpy) kuruluyor…");
+    await run(SYS_PY, ["-m", "pip", "install", "-q", "bpy==5.3.1"]);
+  }
+  bpyReady = true;
+}
+
+async function renderBlocky(prod, dir) {
+  const plan = prod.plan || {};
+  await ensureBpy();
+  const W = 720, H = 1280;          // 720p çizilir, 1080p'ye Lanczos ile büyütülür (CPU süresi yarıya iner)
+  const spec = { format: plan.format || "time_levels", subject: plan.subject || "tower", labels: (plan.labels || []).slice(0, 3),
+    palette: plan.palette || "sunny", seed: Number(plan.seed) || 1, w: W, h: H, light: "FLAT", fps: 30, seconds_per_part: 4.2 };
+  const specFile = path.join(dir, "blocky.json");
+  await writeFile(specFile, JSON.stringify(spec));
+  const outDir = path.join(dir, "bl");
+  await run(SYS_PY, [path.join(BLOCKY_DIR, "scene.py"), specFile, outDir], { cwd: dir });
+  const meta = JSON.parse(await readFile(path.join(outDir, "meta.json"), "utf8"));
+  meta.seed = spec.seed;
+  const metaFile = path.join(dir, "meta.json");
+  await writeFile(metaFile, JSON.stringify(meta));
+  const wav = path.join(dir, "sfx.wav");
+  await run(PY, [path.join(BLOCKY_DIR, "sfx.py"), metaFile, wav, plan.theme || "building"]);
+
+  await run("cp", ["-r", FONT_DIR, path.join(dir, "fonts")]).catch(() => {});
+  const anton = "fonts/Anton-Regular.ttf";
+  const esc = (t) => escDraw(String(t).toUpperCase().slice(0, 18));
+  const draws = meta.parts.map((p, i) => {
+    const last = i === meta.parts.length - 1;
+    const col = last ? "0x3CD6FF" : "white";
+    // etiket: girişte hafif büyüyüp oturur
+    const fs = `150+40*max(0\\,1-(t-${p.start.toFixed(2)})*4)`;
+    return `drawtext=fontfile=${anton}:text='${esc(p.label)}':fontsize=${fs}:fontcolor=${col}:borderw=10:bordercolor=black:` +
+      `x=(w-tw)/2:y=250:enable='between(t,${p.start.toFixed(2)},${p.end.toFixed(2)})'`;
+  });
+  const hook = String(plan.hook || "").trim();
+  if (hook) draws.push(`drawtext=fontfile=${anton}:text='${escDraw(hook.slice(0, 28))}':fontsize=64:fontcolor=white:borderw=6:bordercolor=black:x=(w-tw)/2:y=h-360`);
+  const handle = String(prod._handle || "").replace(/[^@\w.]/g, "");
+  if (handle) draws.push(`drawtext=${DRAWFONT}:text='${handle}':fontsize=34:fontcolor=white@0.85:borderw=3:bordercolor=black@0.5:x=(w-tw)/2:y=h-150`);
+  const out = path.join(dir, "blocky.mp4");
+  await ffmpeg(["-framerate", String(meta.fps), "-i", "bl/frames/%04d.png", "-i", "sfx.wav", "-map", "0:v", "-map", "1:a",
+    "-vf", `scale=1080:1920:flags=lanczos,setsar=1,${draws.join(",")}`, "-preset", "veryfast", "-crf", "20", ...MOBILE_MP4, "-shortest", out], dir);
+  const thumb = path.join(dir, "thumb.jpg");
+  await ffmpeg(["-ss", String(Math.max(0, meta.seconds - 1.2)), "-i", out, "-frames:v", "1", "-q:v", "3", thumb], dir);
+  return { final: out, thumb, total: meta.seconds };
+}
+
 /* ───────────── YouTube: parça parça (resumable) yükleme ───────────── */
 
 async function ytAccount(channelId) {
@@ -1207,8 +1262,8 @@ async function processProduction(prod) {
     const { data: ch } = await sb.from("channels").select("name, settings").eq("id", prod.channel_id).single();
     prod._handle = ch?.settings?.handle || "";
 
-    if (prod.kind === "text_short") {
-      const { final, thumb, total } = await renderTextShort(prod, dir);
+    if (prod.kind === "text_short" || prod.kind === "blocky_short") {
+      const { final, thumb, total } = prod.kind === "blocky_short" ? await renderBlocky(prod, dir) : await renderTextShort(prod, dir);
       const base = `productions/${prod.id}`;
       await upload(`${base}/video.mp4`, final, "video/mp4");
       await upload(`${base}/thumb.jpg`, thumb, "image/jpeg");
@@ -1326,7 +1381,7 @@ async function runOnce(runStarted = Date.now()) {
   if (!process.argv.includes("--loop")) log("bitti");
 }
 
-export { renderVideo, buildAss, loopSegment, buildBed, renderTextShort, ambientThumb, encodeAac, textAss };
+export { renderVideo, buildAss, loopSegment, buildBed, renderTextShort, renderBlocky, ambientThumb, encodeAac, textAss };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

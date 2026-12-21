@@ -205,7 +205,7 @@ export async function cleanupShorts(): Promise<string[]> {
 export async function cleanupProductions(): Promise<string[]> {
   const cutoff = new Date(Date.now() - 4 * 864e5).toISOString();
   const { data: stale } = await db().from("productions").select("id, title, video_path, thumb_path")
-    .eq("status", "rendered").in("kind", ["text_short", "ambient_short"]).lt("updated_at", cutoff).limit(100);
+    .eq("status", "rendered").in("kind", ["text_short", "ambient_short", "blocky_short"]).lt("updated_at", cutoff).limit(100);
   if (!stale?.length) return [];
   await deleteFiles(stale.flatMap((p) => [p.video_path, p.thumb_path]).filter((x): x is string => Boolean(x)));
   await must(db().from("productions").delete().in("id", stale.map((p) => p.id)), "eski üretimleri silme");

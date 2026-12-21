@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { handle, HttpError, readJson, getChannel } from "@/lib/http";
-import { formatOf, stepAmbientPlan, stepTextShorts } from "@/lib/production";
+import { formatOf, stepAmbientPlan, stepBlockyShorts, stepTextShorts } from "@/lib/production";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -19,6 +19,6 @@ export const POST = handle(async (req) => {
     const r = await stepAmbientPlan(channel.id, tomorrow, Math.min(b.count, 2));
     return NextResponse.json({ ok: true, created: r.created.length });
   }
-  const r = await stepTextShorts(channel.id, tomorrow, b.count);
+  const r = fmt === "blocky" ? await stepBlockyShorts(channel.id, tomorrow, b.count) : await stepTextShorts(channel.id, tomorrow, b.count);
   return NextResponse.json({ ok: true, created: r.created.length });
 });
