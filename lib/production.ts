@@ -23,15 +23,22 @@ export const formatOf = (c: Channel): ProductionFormat | null => {
 
 const st = (c: Channel) => (c.settings ?? {}) as Record<string, unknown>;
 
-/** Yayın saatleri (UTC): ABD/Avrupa izleyicisinin akşamı. Uzun video 23:00 UTC (ABD doğu 18:00). */
-const AMBIENT_HOUR = 23;
-const AMBIENT_SHORT_HOURS = [15, 19, 21];
-const TEXT_SHORT_HOURS = [12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 1];
+/**
+ * Önerilen yayın saatleri (UTC; Türkiye = UTC+3). Hedef: ABD öğleden sonrası (14-16 ET) + Avrupa akşamı.
+ *  - Uzun ambiyans: 22:00 UTC (TR 01:00, ABD doğu 17:00) → ABD akşamı ve uyku saatinden önce önerilere girsin
+ *  - Ambiyans short: 18:00 / 20:00 UTC (TR 21:00 / 23:00)
+ *  - Yazılı short: 18:00 / 20:00 UTC (TR 21:00 / 23:00) — Avrupa akşamı + ABD öğlen-öğleden sonra
+ *  - Blok (çocuk/genç) short: 20:30 / 21:30 UTC (TR 23:30 / 00:30) — ABD okul çıkışı
+ */
+const AMBIENT_HOUR = 22;
+const AMBIENT_SHORT_HOURS = [18, 20, 19];
+const TEXT_SHORT_HOURS = [18, 20, 19, 21];
+const BLOCKY_SHORT_HOURS = [20, 21, 22, 19];
 
 const at = (ymd: string, hour: number) => {
   const d = new Date(`${ymd}T00:00:00Z`);
   if (hour < 6) d.setUTCDate(d.getUTCDate() + 1);    // gece yarısını geçen saatler ertesi güne
-  d.setUTCHours(hour, Math.floor(Math.random() * 20), 0, 0);
+  d.setUTCHours(hour, hour === 20 || hour === 21 ? 30 : 0, 0, 0);
   return d.toISOString();
 };
 
@@ -220,7 +227,7 @@ export async function stepBlockyShorts(channelId: string, forDate: string, count
   const rows = data.shorts.slice(0, count).map((x, i) => ({
     channel_id: channelId, kind: "blocky_short", status: "queued", for_date: forDate,
     title: x.seo.title.slice(0, 100),
-    publish_at: at(forDate, TEXT_SHORT_HOURS[((already ?? 0) + i) % TEXT_SHORT_HOURS.length]),
+    publish_at: at(forDate, BLOCKY_SHORT_HOURS[((already ?? 0) + i) % BLOCKY_SHORT_HOURS.length]),
     plan: { format: x.format, subject: x.subject, scores: x.format === "attempts" ? ["2/10", "6/10", "11/10"] : undefined, labels: x.labels.slice(0, 3), palette: x.palette, theme: x.theme, hook: x.hook,
       seed: Math.floor(Math.random() * 1e9) },
     seo: { ...x.seo, tags: x.seo.tags.slice(0, 12) },
