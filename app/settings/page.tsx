@@ -222,7 +222,7 @@ function StorageCard() {
   );
 }
 
-const FORMAT_TR: Record<string, string> = { ambient: "Sessiz ambiyans (uzun video + short)", text_shorts: "Yazılı shorts", blocky: "3B blok animasyon shorts" };
+const FORMAT_TR: Record<string, string> = { ambient: "Sessiz ambiyans (uzun video + short)", text_shorts: "Yazılı shorts", blocky: "3B blok animasyon shorts", quran: "Kuran tilaveti shorts (Arapça + meal)" };
 
 /** v3 sessiz kanallar: YouTube bağlantısı, günlük adet, yayın şekli, talimat */
 function FormatChannelCard({ c, save }: { c: Channel; save: (c: Channel, patch: Record<string, unknown>) => Promise<void> }) {

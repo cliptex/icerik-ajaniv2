@@ -8,7 +8,7 @@ import { chColor, useToast } from "@/components/ui";
 import type { Channel } from "@/lib/types";
 
 interface Production {
-  id: string; channel_id: string; parent_id: string | null; kind: "ambient" | "ambient_short" | "text_short" | "blocky_short";
+  id: string; channel_id: string; parent_id: string | null; kind: "ambient" | "ambient_short" | "text_short" | "blocky_short" | "quran_short";
   status: string; title: string; plan: Record<string, unknown>; seo: { title?: string; description?: string; tags?: string[] };
   duration_sec: number | null; for_date: string | null; publish_at: string | null; video_path: string | null;
   youtube_id: string | null; drive_link: string | null; error: string | null; attempts: number; created_at: string;
@@ -20,7 +20,7 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "queue", label: "Sırada" },
   { key: "failed", label: "Hata" },
 ];
-const KIND_TR: Record<string, string> = { ambient: "Uzun ambiyans", ambient_short: "Ambiyans short", text_short: "Yazılı short", blocky_short: "3B animasyon short" };
+const KIND_TR: Record<string, string> = { ambient: "Uzun ambiyans", ambient_short: "Ambiyans short", text_short: "Yazılı short", blocky_short: "3B animasyon short", quran_short: "Kuran shortu" };
 const STATUS_TR: Record<string, string> = {
   queued: "Sırada", rendering: "Hazırlanıyor", rendered: "Hazır (yükle)", uploaded: "YouTube'da", failed: "Hata",
 };

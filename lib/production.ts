@@ -5,6 +5,8 @@ import { runAgent } from "./agent";
 import { getChannel } from "./http";
 import { briefInsights, latestTrend } from "./trends";
 import type { Channel } from "./types";
+import { chapterInfo, fetchVerses, RECITERS } from "./quran";
+import { occasionsFor } from "./occasions";
 
 /**
  * v3 sessiz kanallar (settings.format):
@@ -14,11 +16,11 @@ import type { Channel } from "./types";
  * Plan ajanı yazar; worker (Kaggle) sesi kodla üretir, kurgular ve doğrudan YouTube'a yükler.
  */
 
-export type ProductionFormat = "ambient" | "text_shorts" | "blocky";
+export type ProductionFormat = "ambient" | "text_shorts" | "blocky" | "quran";
 
 export const formatOf = (c: Channel): ProductionFormat | null => {
   const f = (c.settings as Record<string, unknown>)?.format;
-  return f === "ambient" || f === "text_shorts" || f === "blocky" ? f : null;
+  return f === "ambient" || f === "text_shorts" || f === "blocky" || f === "quran" ? f : null;
 };
 
 const st = (c: Channel) => (c.settings ?? {}) as Record<string, unknown>;
@@ -232,6 +234,62 @@ export async function stepBlockyShorts(channelId: string, forDate: string, count
       seed: Math.floor(Math.random() * 1e9) },
     seo: { ...x.seo, tags: x.seo.tags.slice(0, 12) },
   }));
+  const { data: inserted, error } = await db().from("productions").insert(rows).select();
+  if (error) throw new Error(error.message);
+  return { created: inserted ?? [], usage };
+}
+
+const QuranOut = z.object({
+  shorts: z.array(z.object({
+    surah: z.number().int().min(1).max(114),
+    from: z.number().int().min(1),
+    to: z.number().int().min(1),
+    theme: z.string().max(80),
+    seo: Seo,
+  })).min(1),
+});
+const QURAN_SHORT_HOURS = [16, 18, 19, 17];   // TR 19:00 / 21:00 / 22:00 / 20:00 (akşam namazı sonrası)
+const MAX_QURAN_CHARS = 420;                  // ~60-90 sn tilavet
+
+/** Kuran shortları: ajan ayet aralığı seçer; metin + meal api.quran.com'dan çekilir (yapay zekâ yazmaz). */
+export async function stepQuranShorts(channelId: string, forDate: string, count: number) {
+  const channel = await getChannel(channelId);
+  const { data: recent } = await db().from("productions").select("plan").eq("channel_id", channelId).eq("kind", "quran_short")
+    .order("created_at", { ascending: false }).limit(60);
+  const used = (recent ?? []).map((r) => (r.plan as { ref?: string })?.ref).filter(Boolean);
+  const { count: already } = await db().from("productions").select("id", { count: "exact", head: true })
+    .eq("channel_id", channelId).eq("kind", "quran_short").eq("for_date", forDate);
+  const occ = occasionsFor(forDate).map((o) => `${o.label}: ${o.note}`);
+  const { data, usage } = await runAgent({
+    agent: "quran_shorts", channel,
+    input: { for_date: forDate, count, occasions: occ, recently_used: used, weekday: new Date(`${forDate}T09:00:00Z`).getUTCDay() },
+    schema: QuranOut, maxTokens: 3000, searchRecency: null,
+  });
+  const rows = [];
+  for (const [i, x] of data.shorts.slice(0, count).entries()) {
+    try {
+      const ch = await chapterInfo(x.surah);
+      const from = Math.min(x.from, ch.count);
+      let to = Math.min(Math.max(x.to, from), ch.count, from + 5);
+      let verses = await fetchVerses(x.surah, from, to);
+      // çok uzunsa sondan kısalt (tek ayet kalabilir)
+      while (verses.length > 1 && verses.reduce((n, v) => n + v.ar.length, 0) > MAX_QURAN_CHARS) { verses = verses.slice(0, -1); to--; }
+      const ref = `${x.surah}:${from}-${to}`;
+      if (used.includes(ref)) continue;
+      const reciter = RECITERS[((already ?? 0) + i + used.length) % RECITERS.length];
+      rows.push({
+        channel_id: channelId, kind: "quran_short", status: "queued", for_date: forDate,
+        title: x.seo.title.slice(0, 100),
+        publish_at: at(forDate, QURAN_SHORT_HOURS[((already ?? 0) + i) % QURAN_SHORT_HOURS.length]),
+        plan: { ref, surah: x.surah, from, to, surah_name: ch.name, surah_ar: ch.ar, theme: x.theme, verses,
+          reciter: reciter.folder, reciter_name: reciter.name, seed: Math.floor(Math.random() * 1e9) },
+        seo: { ...x.seo, description: `${x.seo.description}\n\n${ch.name} Suresi ${from}${to > from ? `-${to}` : ""}. ayet · Okuyan: ${reciter.name} · Meal: Diyanet İşleri Başkanlığı`, tags: x.seo.tags.slice(0, 12) },
+      });
+    } catch (e) {
+      console.error("Kuran shortu atlandı:", (e as Error).message);   // bilinçli: bir ayet aralığı gelmezse diğerleri devam etsin
+    }
+  }
+  if (!rows.length) throw new Error("Kuran shortu üretilemedi (ayet aralıkları geçersiz ya da tekrar)");
   const { data: inserted, error } = await db().from("productions").insert(rows).select();
   if (error) throw new Error(error.message);
   return { created: inserted ?? [], usage };

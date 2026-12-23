@@ -30,6 +30,7 @@ export async function GET() {
       push: env("VAPID_PUBLIC_KEY") && env("VAPID_PRIVATE_KEY"),
       google_oauth: env("GOOGLE_CLIENT_ID") && env("GOOGLE_CLIENT_SECRET"),
       freesound: env("FREESOUND_API_KEY"),
+      modal: env("MODAL_TRIGGER_URL") && env("MODAL_TRIGGER_SECRET"),
     },
     voice_profile: Boolean(profile),
     kaggle,

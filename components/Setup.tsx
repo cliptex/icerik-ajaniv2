@@ -26,6 +26,7 @@ function setupItems(s: Status): Item[] {
     { ok: e.groq, required: false, title: "Yedek yapay zekâ (Groq)", how: "Gemini yoğunken devreye girer. console.groq.com → Vercel'e GROQ_API_KEY." },
     { ok: e.tavily, required: true, title: "Web araması (Tavily)", how: "app.tavily.com → Vercel'e TAVILY_API_KEY." },
     { ok: e.youtube_data, required: false, title: "YouTube trend analizi", how: "console.cloud.google.com → YouTube Data API v3'ü etkinleştir → Kimlik bilgileri → API anahtarı → Vercel'e YOUTUBE_API_KEY. Ücretsiz; en çok izlenen videolar haftada bir analiz edilir." },
+    { ok: e.modal, required: true, title: "İşçi: Modal", how: "modal.com hesabı → Settings → API Tokens'tan token al, GitHub secrets'a MODAL_TOKEN_ID ve MODAL_TOKEN_SECRET ekle (push'ta otomatik dağıtılır). Modal → Secrets → 'icerik-ajani' secret'ına Supabase/Pexels/Pixabay/Kaggle anahtarları ve MODAL_TRIGGER_SECRET. Vercel'e MODAL_TRIGGER_URL ve MODAL_TRIGGER_SECRET." },
     { ok: e.freesound, required: false, title: "Gerçek doğa kayıtları (Freesound)", how: "freesound.org → hesap aç → freesound.org/apiv2/apply → Vercel'e FREESOUND_API_KEY. Yoksa kuş/orman sesleri sentezle yapılır (yağmur, ateş, okyanus her durumda çalışır)." },
     { ok: s.voice_profile, required: false, title: "Ses profili (eski konuşmalı kanallar)", how: "Sessiz kanallar için gerekmez." },
     { ok: e.kaggle, required: true, title: "Seslendirme ve video (Kaggle)", how: "Vercel'e KAGGLE_USERNAME ve KAGGLE_KEY (kaggle.com → Settings → API)." },

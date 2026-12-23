@@ -12,7 +12,7 @@ import { groqConfigured, groqGenerate } from "./openai-compat";
 export type AgentName =
   | "research" | "verify" | "script" | "shorts" | "seo" | "risk" | "visuals" | "editor" | "pronounce"
   | "trend" | "short_series" | "short_check"
-  | "ambient" | "text_shorts" | "blocky_shorts";
+  | "ambient" | "text_shorts" | "blocky_shorts" | "quran_shorts";
 
 // Sağlayıcı: LLM_PROVIDER=gemini|anthropic. Boşsa hangi anahtar varsa o (önce Anthropic).
 let _anthropic: Anthropic | null = null;

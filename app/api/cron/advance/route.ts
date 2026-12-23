@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { advanceFor } from "@/lib/autopilot";
 import { dispatchKaggleIfNeeded } from "@/lib/kaggle";
+import { dispatchModalIfNeeded, modalConfigured } from "@/lib/modal";
 import { cleanupProductions, cleanupShorts, cleanupTopics, purgeDrive, sendDueReminders } from "@/lib/cleanup";
 import { pushAll } from "@/lib/push";
 
@@ -22,6 +23,6 @@ export async function GET(req: Request) {
   const log = await advanceFor(150_000);
   // Seslendirme/video kuyruğunda iş varsa Kaggle GPU worker'ını başlat
   let kaggle: string | null = null;
-  try { kaggle = await dispatchKaggleIfNeeded(); } catch (e) { kaggle = `Kaggle hatası: ${(e as Error).message}`; }
+  try { kaggle = modalConfigured() ? await dispatchModalIfNeeded() : await dispatchKaggleIfNeeded(); } catch (e) { kaggle = `İşçi tetikleme hatası: ${(e as Error).message}`; }
   return NextResponse.json({ ok: true, idle: log.at(-1)?.idle ?? true, kaggle, housekeeping, log });
 }

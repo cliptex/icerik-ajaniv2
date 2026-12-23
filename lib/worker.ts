@@ -2,6 +2,11 @@ import "server-only";
 
 /** Render worker'ını (GitHub Actions) hemen tetikler; token yoksa cron'u bekler. */
 export async function kickWorker(): Promise<boolean> {
+  // Modal işçisi: iş eklenir eklenmez başlat (cron turunu beklemesin)
+  const { dispatchModalIfNeeded, modalConfigured } = await import("./modal");
+  if (modalConfigured()) {
+    try { return Boolean(await dispatchModalIfNeeded()); } catch (e) { console.error("Modal tetikleme:", (e as Error).message); return false; }
+  }
   const token = process.env.GITHUB_DISPATCH_TOKEN;
   const repo = process.env.GITHUB_REPO; // ör. cliptex/icerik-ajaniv2
   if (!token || !repo) return false;

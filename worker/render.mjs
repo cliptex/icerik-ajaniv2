@@ -1144,6 +1144,151 @@ async function renderTextShort(prod, dir) {
 }
 
 
+
+/* ───────────── Kuran shortu: Kur'an görseli + hafız tilaveti + Arapça ayet ve Diyanet meali (cümle cümle solarak) ───────────── */
+// Duraklar (vakf işaretleri) Arapça ayeti cümlelere böler; meal de aynı sayıda parçaya bölünür
+const WAQF = /\s*[ۖۗۚۛۙۘ]\s*/u;
+
+function splitVerse(ar, tr, maxParts = 4) {
+  let a = ar.split(WAQF).map((x) => x.trim()).filter(Boolean);
+  // çok kısa parçaları komşusuyla birleştir, en fazla maxParts
+  const merged = [];
+  for (const x of a) {
+    if (merged.length && (merged[merged.length - 1].length < 28 || x.length < 18)) merged[merged.length - 1] += " " + x;
+    else merged.push(x);
+  }
+  a = merged;
+  while (a.length > maxParts) {
+    let k = 0, best = Infinity;
+    for (let i = 0; i < a.length - 1; i++) { const l = a[i].length + a[i + 1].length; if (l < best) { best = l; k = i; } }
+    a.splice(k, 2, a[k] + " " + a[k + 1]);
+  }
+  if (a.length === 1) return [{ ar, tr, w: 1 }];
+  // meali cümlelere böl, Arapça parça uzunluklarına orantılı grupla
+  const sent = tr.split(/(?<=[.;:!?])\s+/).filter(Boolean);
+  const total = a.reduce((n, x) => n + x.length, 0);
+  const trParts = [];
+  if (sent.length >= a.length) {
+    let si = 0;
+    const trTotal = sent.reduce((n, x) => n + x.length, 0);
+    let acc = 0;
+    for (let i = 0; i < a.length; i++) {
+      const goal = (a.slice(0, i + 1).reduce((n, x) => n + x.length, 0) / total) * trTotal;
+      const group = [];
+      while (si < sent.length && (acc < goal || group.length === 0) && sent.length - si > a.length - i - 1) { group.push(sent[si]); acc += sent[si].length; si++; }
+      trParts.push(group.join(" "));
+    }
+    if (si < sent.length) trParts[trParts.length - 1] += " " + sent.slice(si).join(" ");
+  } else {
+    // meal tek cümleyse tamamını ilk parçadan itibaren göster (anlam bölünmesin)
+    return [{ ar, tr, w: 1 }];
+  }
+  return a.map((x, i) => ({ ar: x, tr: trParts[i] || "", w: x.length / total }));
+}
+
+async function renderQuran(prod, dir) {
+  const plan = prod.plan || {};
+  const verses = plan.verses || [];
+  if (!verses.length) throw new Error("ayet yok");
+  const folder = String(plan.reciter || "Husary_128kbps").replace(/[^\w.-]/g, "");
+  // 1) ayet sesleri (EveryAyah, ayet başına mp3)
+  const clips = [];
+  for (const [i, v] of verses.entries()) {
+    const [su, ay] = v.key.split(":").map(Number);
+    const url = `https://everyayah.com/data/${folder}/${String(su).padStart(3, "0")}${String(ay).padStart(3, "0")}.mp3`;
+    const f = path.join(dir, `v${i}.mp3`);
+    let ok = false;
+    for (let k = 0; k < 3 && !ok; k++) { try { await fetchFile(url, f); ok = true; } catch (e) { log("tilavet indirme tekrar", e.message); await sleep(3000); } }
+    if (!ok) throw new Error(`tilavet indirilemedi: ${url}`);
+    const probed = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]);
+    clips.push({ f, dur: Number(String(probed).trim()) || 5 });
+  }
+  // 2) sesleri art arda (ayet arası 0.45 sn), ses seviyesi eşitlenir
+  const GAP = 0.45, LEAD = 0.6;
+  const list = path.join(dir, "aud.txt");
+  await run("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", `anullsrc=r=48000:cl=stereo`, "-t", String(GAP), path.join(dir, "gap.wav")]);
+  await run("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", `anullsrc=r=48000:cl=stereo`, "-t", String(LEAD), path.join(dir, "lead.wav")]);
+  const parts = ["lead.wav"];
+  for (const [i, c] of clips.entries()) {
+    const w = `v${i}.wav`;
+    await run("ffmpeg", ["-y", "-loglevel", "error", "-i", c.f, "-ar", "48000", "-ac", "2", path.join(dir, w)]);
+    parts.push(w); if (i < clips.length - 1) parts.push("gap.wav");
+  }
+  await writeFile(list, parts.map((p) => `file '${p}'`).join("\n"));
+  const audio = path.join(dir, "recite.m4a");
+  await ffmpeg(["-f", "concat", "-safe", "0", "-i", "aud.txt", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11,aecho=0.8:0.6:40:0.12",
+    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "recite.m4a"], dir);
+  const total = LEAD + clips.reduce((n, c) => n + c.dur, 0) + GAP * (clips.length - 1) + 1.2;
+
+  // 3) yazılar: her ayet vakf duraklarına göre cümle cümle; süre Arapça uzunluğuna orantılı
+  const ev = [];
+  let t = LEAD;
+  const esc = (x) => String(x).replace(/[{}\\]/g, "");
+  for (const [i, v] of verses.entries()) {
+    const segs = splitVerse(v.ar, v.tr);
+    let st = t;
+    for (const sg of segs) {
+      const d = clips[i].dur * sg.w;
+      const en = st + d + (sg === segs[segs.length - 1] && i < verses.length - 1 ? GAP * 0.6 : 0);
+      const arLen = sg.ar.length;
+      const arSize = arLen < 40 ? 200 : arLen < 80 ? 175 : arLen < 140 ? 150 : 130;   // Amiri Quran küçük çizer
+      const trLen = sg.tr.length;
+      const trSize = trLen < 90 ? 64 : trLen < 170 ? 56 : 48;
+      ev.push(`Dialogue: 0,${assTime(st)},${assTime(en)},A,,0,0,0,,{\\an2\\pos(540,1000)\\fs${arSize}\\fad(350,350)}${esc(sg.ar)}`);
+      ev.push(`Dialogue: 0,${assTime(st + 0.15)},${assTime(en)},M,,0,0,0,,{\\an8\\pos(540,1080)\\fs${trSize}\\fad(400,350)}${esc(sg.tr)}`);
+      st = en;
+    }
+    t += clips[i].dur + GAP;
+  }
+  const head = `${plan.surah_name || ""} Suresi · ${plan.from}${plan.to > plan.from ? "-" + plan.to : ""}. ayet`;
+  ev.push(`Dialogue: 1,${assTime(0)},${assTime(total)},H,,0,0,0,,{\\an8\\pos(540,250)\\fad(600,600)}${esc(head)}`);
+  ev.push(`Dialogue: 1,${assTime(0)},${assTime(total)},S,,0,0,0,,{\\an8\\pos(540,320)\\fad(600,600)}${esc(plan.surah_ar || "")}`);
+  ev.push(`Dialogue: 1,${assTime(0.5)},${assTime(total)},C,,0,0,0,,{\\an2\\pos(540,1720)\\fad(600,600)}${esc(`Okuyan: ${plan.reciter_name || ""}  ·  Meal: Diyanet`)}`);
+  const ass = `[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: A,Amiri Quran,110,&H00E6F6FF,&H000000FF,&H00101010,&H96000000,0,0,0,0,100,100,0,0,1,1,4,2,70,70,0,1
+Style: M,Crimson Text,56,&H00F0F4F6,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,0,3,8,100,100,0,1
+Style: H,Crimson Text,54,&H0050B4E6,&H000000FF,&H00000000,&H96000000,-1,0,0,0,100,100,1,0,1,0,3,8,60,60,0,1
+Style: S,Amiri Quran,120,&H0050B4E6,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,0,3,8,60,60,0,1
+Style: C,Crimson Text,36,&H00C8D2D8,&H000000FF,&H00000000,&H96000000,0,1,0,0,100,100,0,0,1,0,2,2,60,60,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+${ev.join("\n")}
+`;
+  const assFile = path.join(dir, "q.ass");
+  await writeFile(assFile, ass);
+  await run("cp", ["-r", FONT_DIR, path.join(dir, "fonts")]).catch(() => {});
+
+  // 4) arka plan: Kur'an / cami görüntüsü (dikey stok video), karartılmış ve hafif yakınlaşan
+  const BGQ = ["holy quran", "quran book", "quran reading", "mosque interior", "mosque dome", "prayer beads", "islamic lantern"];
+  const seedN = Number(plan.seed) || 1;
+  const order = BGQ.map((q, i) => BGQ[(i + seedN) % BGQ.length]);
+  let bg = null;
+  for (const orient of ["portrait", "landscape"]) {
+    for (const q of order) {
+      const c = await stockClips([q], orient, 1, dir).catch(() => []);
+      if (c[0]?.file) { bg = c[0].file; break; }
+    }
+    if (bg) break;
+  }
+  const look = "eq=brightness=-0.28:saturation=0.75,gblur=sigma=2.2,vignette=PI/4";
+  const vIn = bg ? ["-stream_loop", "-1", "-i", bg] : ["-f", "lavfi", "-i", "gradients=s=1080x1920:c0=0x0b1f17:c1=0x05100b:speed=0.005"];
+  const out = path.join(dir, "quran.mp4");
+  await ffmpeg([...vIn, "-i", "recite.m4a", "-map", "0:v", "-map", "1:a", "-vf",
+    `scale=1188:2112:force_original_aspect_ratio=increase,crop=1188:2112,zoompan=z='min(1.0+on/3000,1.08)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=30,setsar=1,${look},ass=${B(assFile)}:fontsdir=fonts`,
+    "-t", total.toFixed(2), "-preset", "veryfast", "-crf", "21", ...MOBILE_MP4, out], dir);
+  const thumb = path.join(dir, "thumb.jpg");
+  await ffmpeg(["-ss", String(Math.min(total - 0.5, LEAD + 1.5)), "-i", out, "-frames:v", "1", "-q:v", "3", thumb], dir);
+  return { final: out, thumb, total };
+}
+
 /* ───────────── 3B blok animasyon shortu (Blender bpy, Workbench; CPU'da kare başı ~1 sn) ───────────── */
 const BLOCKY_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), "blocky");
 const SYS_PY = process.env.SYS_PYTHON || "python3";
@@ -1283,8 +1428,9 @@ async function processProduction(prod) {
     const { data: ch } = await sb.from("channels").select("name, settings").eq("id", prod.channel_id).single();
     prod._handle = ch?.settings?.handle || "";
 
-    if (prod.kind === "text_short" || prod.kind === "blocky_short") {
-      const { final, thumb, total } = prod.kind === "blocky_short" ? await renderBlocky(prod, dir) : await renderTextShort(prod, dir);
+    if (prod.kind === "text_short" || prod.kind === "blocky_short" || prod.kind === "quran_short") {
+      const { final, thumb, total } = prod.kind === "blocky_short" ? await renderBlocky(prod, dir)
+        : prod.kind === "quran_short" ? await renderQuran(prod, dir) : await renderTextShort(prod, dir);
       const base = `productions/${prod.id}`;
       await upload(`${base}/video.mp4`, final, "video/mp4");
       await upload(`${base}/thumb.jpg`, thumb, "image/jpeg");
@@ -1332,7 +1478,9 @@ async function processProduction(prod) {
 
 const ON_KAGGLE = Boolean(process.env.KAGGLE_KERNEL_RUN_TYPE || process.env.KAGGLE_URL_BASE);
 // Kaggle'da kuyruk bu kadar dakika boş kalırsa çık (GPU kotası boşa harcanmasın)
-const IDLE_EXIT_MS = Number(process.env.IDLE_EXIT_MIN || (ON_KAGGLE ? 25 : 0)) * 60e3;
+// Modal: kapsayıcı dakika başı ücretli → kuyruk 3 dk boş kalınca çık (Vercel gerekince yeniden başlatır)
+const ON_MODAL = Boolean(process.env.MODAL_TASK_ID || process.env.ON_MODAL);
+const IDLE_EXIT_MS = Number(process.env.IDLE_EXIT_MIN || (ON_KAGGLE ? 25 : ON_MODAL ? 3 : 0)) * 60e3;
 
 // Kaggle oturumu saatlerce sürer: repo'yu 10 dk'da bir güncelle ki düzeltmeler yeni oturumu beklemeden devreye girsin
 let lastPull = Date.now();
@@ -1356,7 +1504,7 @@ async function runOnce(runStarted = Date.now()) {
   await sb.from("render_jobs").update({ status: "queued" })
     .eq("status", "rendering").lt("updated_at", new Date(Date.now() - 90 * 60e3).toISOString());
 
-  if (!ON_KAGGLE) {
+  if (!ON_KAGGLE && !ON_MODAL) {
     const { data: mode } = await sb.from("app_settings").select("value").eq("key", "worker_mode").maybeSingle();
     if (mode?.value === "kaggle") {
       if (!runOnce._warned) { log("seslendirme/video artık Kaggle'da yapılıyor; bu bilgisayar iş almıyor"); runOnce._warned = true; }
@@ -1402,7 +1550,7 @@ async function runOnce(runStarted = Date.now()) {
   if (!process.argv.includes("--loop")) log("bitti");
 }
 
-export { renderVideo, buildAss, loopSegment, buildBed, renderTextShort, renderBlocky, ambientThumb, encodeAac, textAss };
+export { renderVideo, buildAss, loopSegment, buildBed, renderTextShort, renderBlocky, renderQuran, splitVerse, ambientThumb, encodeAac, textAss };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -1552,7 +1700,7 @@ async function main() {
     await sb.from("app_settings").delete().eq("key", "worker_pause");
   }
   if (!process.argv.includes("--loop")) return runOnce();
-  const every = Number(process.env.WORKER_INTERVAL_SEC || 120) * 1000;
+  const every = Number(process.env.WORKER_INTERVAL_SEC || (ON_MODAL ? 30 : 120)) * 1000;
   log(`worker sürekli modda; ${every / 1000} sn'de bir kuyruğa bakılacak. Kapatmak için pencereyi kapat.`);
   // Kod güncellenince (render.mjs) kendini kapat: çalıştırıcı (calistir.ps1) 30 sn sonra yeni sürümle açar
   // render.mjs yanında bağımlılık listesi de izlenir: yeni paket (ör. faster-whisper) yeniden kurulum ister

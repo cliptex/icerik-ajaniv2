@@ -1,0 +1,41 @@
+name: modal-deploy
+
+# İşçi kodu (worker/) değişince Modal'a yeniden dağıtır. Gerekli GitHub secrets: MODAL_TOKEN_ID, MODAL_TOKEN_SECRET.
+# Secret yoksa sessizce atlanır (hata e-postası gelmesin).
+on:
+  push:
+    branches: [main]
+    paths: ["worker/**", ".github/workflows/modal-deploy.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: modal-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - name: Modal anahtarı var mı?
+        id: check
+        run: |
+          if [ -z "$MODAL_TOKEN_ID" ] || [ -z "$MODAL_TOKEN_SECRET" ]; then
+            echo "::notice::MODAL_TOKEN_ID / MODAL_TOKEN_SECRET yok — Modal dağıtımı atlandı"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.go == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.check.outputs.go == 'true'
+        with: { python-version: "3.12" }
+      - name: Dağıt
+        if: steps.check.outputs.go == 'true'
+        run: |
+          pip install -q modal
+          modal deploy worker/modal_app.py

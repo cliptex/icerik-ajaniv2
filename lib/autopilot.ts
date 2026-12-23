@@ -8,7 +8,7 @@ import {
 import { addDays, istanbulToday } from "./occasions";
 import { latestTrend, trendStale } from "./trends";
 import { youtubeDataConfigured } from "./youtube-data";
-import { formatOf, stepAmbientPlan, stepBlockyShorts, stepTextShorts } from "./production";
+import { formatOf, stepAmbientPlan, stepBlockyShorts, stepQuranShorts, stepTextShorts } from "./production";
 import type { Channel, FullScript } from "./types";
 import { enqueueVoice, getVoiceProfile } from "./voice";
 import { kickWorker } from "./worker";
@@ -556,7 +556,7 @@ async function advanceProductions(channels: Channel[]): Promise<StepResult | nul
       }
     }
 
-    const kind = fmt === "ambient" ? "ambient" : fmt === "blocky" ? "blocky_short" : "text_short";
+    const kind = fmt === "ambient" ? "ambient" : fmt === "blocky" ? "blocky_short" : fmt === "quran" ? "quran_short" : "text_short";
     const daily = fmt === "ambient"
       ? Math.max(0, Math.min(Number(set.daily_long ?? 1), 3))
       : Math.max(0, Math.min(Number(set.daily_shorts ?? 6), 20));
@@ -577,9 +577,10 @@ async function advanceProductions(channels: Channel[]): Promise<StepResult | nul
         const r = fmt === "ambient"
           ? await stepAmbientPlan(c.id, d, Math.min(missing, 2))
           : fmt === "blocky" ? await stepBlockyShorts(c.id, d, Math.min(missing, 4))
+          : fmt === "quran" ? await stepQuranShorts(c.id, d, Math.min(missing, 4))
           : await stepTextShorts(c.id, d, Math.min(missing, 4));
         await kickWorker();
-        return { idle: false, action: fmt === "ambient" ? "Ambiyans videosu planlandı" : fmt === "blocky" ? "Blok animasyon shortları planlandı" : "Yazılı shortlar yazıldı",
+        return { idle: false, action: fmt === "ambient" ? "Ambiyans videosu planlandı" : fmt === "blocky" ? "Blok animasyon shortları planlandı" : fmt === "quran" ? "Kuran shortları planlandı" : "Yazılı shortlar yazıldı",
           detail: `${d}: ${r.created.length}`, channel: c.name };
       } catch (e) {
         return { idle: false, action: "Üretim planı", channel: c.name, error: (e as Error).message.slice(0, 500) };
