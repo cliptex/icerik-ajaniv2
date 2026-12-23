@@ -753,7 +753,7 @@ $$;
 revoke execute on function public.claim_production() from public, anon, authenticated;
 grant execute on function public.claim_production() to service_role;
 
--- ===== 0023_quran_shorts.sql =====
+-- ===== 0024_quran_shorts.sql =====
 -- 0023: Kuran shortları (tilavet + Arapça ayet + Diyanet meali)
 alter table productions drop constraint if exists productions_kind_check;
 alter table productions add constraint productions_kind_check
